@@ -138,14 +138,14 @@ option { color: #0a2732; background: #fff; }
 .btn.main.danger { background: #ffc9c1; color: #45100a; border-color: #ffc9c1; }
 label.btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 label.btn:focus-within { outline: 3px solid var(--ice); }
-#nav { position: fixed; left: 0; right: 0; bottom: 0; height: calc(env(safe-area-inset-bottom) * .7 + 74px); display: grid; grid-template-columns: 1fr 120px 1fr; justify-items: center; align-items: start; z-index: 10; color: var(--night); font-size: 13px; font-weight: 500; }
+#nav { position: fixed; left: 0; right: 0; bottom: 0; height: calc(env(safe-area-inset-bottom) * .7 + 74px); display: grid; grid-template-columns: 1fr 1fr 120px 2fr; justify-items: center; align-items: start; z-index: 10; color: var(--night); font-size: 13px; font-weight: 500; }
 .bar { position: absolute; inset: 0; display: flex; filter: drop-shadow(0 -6px 14px rgba(0, 0, 0, .35)); }
 .bar i { flex: 1; background: #fff; }
 .bar b { position: relative; flex: none; width: 122px; margin: 0 -1px; }
 .bar b::after { content: ''; position: absolute; inset: 57px 0 0; background: #fff; }
 .bar i:first-child { border-top-left-radius: 16px; } .bar i:last-child { border-top-right-radius: 16px; }
 .bar svg { display: block; width: 122px; height: 58px; fill: #fff; }
-#nav button { position: relative; padding: 8px 10px 0; min-width: 84px; display: grid; justify-items: center; gap: 1px; }
+#nav button { position: relative; padding: 8px 2px 0; min-width: 62px; display: grid; justify-items: center; gap: 1px; }
 #nav button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #nav button span { width: 56px; height: 34px; border-radius: 17px; display: grid; place-items: center; }
 #nav [aria-current] span { background: #ddf6f9; color: var(--teal); }
@@ -188,8 +188,8 @@ label.btn:focus-within { outline: 3px solid var(--ice); }
 #done .fly:empty { display: none; }
 #done canvas { width: 100%; height: 100%; display: block; }
 #done svg { position: absolute; left: 50%; top: 50%; width: 104px; height: 104px; margin: -52px; animation: pop 1.2s both; }
-#done circle { fill: var(--ice); }
-#done path { fill: none; stroke: #062029; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 64; animation: tick .28s .1s both ease-out; }
+#done circle { fill: #1499ae; }
+#done path { fill: none; stroke: #fff; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 64; animation: tick .28s .1s both ease-out; }
 .pick.got { animation: got .45s .88s ease-out; }
 @keyframes tick { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
 @keyframes pop { 0% { transform: scale(.4); opacity: 0; } 14% { transform: scale(1.1); opacity: 1; } 22%, 50% { transform: scale(1); opacity: 1; } 64%, 100% { transform: scale(.8); opacity: 0; } }
@@ -200,3 +200,28 @@ label.btn:focus-within { outline: 3px solid var(--ice); }
 
 /* Hinweis nicht hinter der Meldung zeigen */
 #scan:has(~ #toast:not([hidden])) #help { visibility: hidden; }
+
+/* Pokédex */
+.chips { display: flex; gap: 8px; overflow-x: auto; margin-inline: -16px; padding: 2px 16px; scrollbar-width: none; max-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button { flex: none; height: 44px; padding: 0 16px; border-radius: 22px; background: rgba(6, 26, 34, .55); font-size: 15px; font-weight: 600; }
+.chips small { font-size: 13px; font-weight: 500; margin-left: 3px; }
+.chips [aria-pressed=true] { background: #fff; color: var(--night); }
+.sum { background: #fff; color: var(--night); border-radius: 20px; padding: 14px 18px; margin-top: 14px; }
+.sum p { display: flex; justify-content: space-between; font-size: 17px; }
+.sum b { font-weight: 600; } .sum b + b { color: var(--teal); }
+.sum small { font-size: 14px; color: #46616b; }
+.meter { height: 10px; border-radius: 5px; background: #d6e6ea; margin: 8px 0; overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 5px; background: var(--teal); }
+.dex { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 16px 12px; margin-top: 18px; }
+.dex button { position: relative; padding: 0; text-align: left; align-self: start; }
+.dex b { display: block; margin-top: 6px; font-size: 14px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; hyphens: auto; }
+.dex .miss b { font-weight: 400; }
+.dex small { display: block; font-size: 13px; line-height: 17px; }
+.dex .pic, .big-card .pic.empty { border-radius: 8px; }
+.pic.empty { background: rgba(6, 26, 34, .35); border: 1.5px dashed rgba(255, 255, 255, .22); font-size: 17px; font-weight: 500; }
+.big-card .pic.empty { border-radius: 14px; font-size: 30px; }
+.count { position: absolute; top: 5px; right: 5px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: rgba(6, 26, 34, .88); font: 600 14px/24px Outfit, system-ui, sans-serif; text-align: center; }
+.over h3 { font-size: 18px; line-height: 23px; font-weight: 600; margin-top: 26px; }
+.choose [aria-pressed=true] .pic { outline: 3px solid var(--ice); outline-offset: 2px; }
+#toast .new { color: var(--teal); font-weight: 600; }

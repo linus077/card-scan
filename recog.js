@@ -14,7 +14,7 @@ const Recog = (() => {
 
   async function init(onStep) {
     onStep?.('Kartenverzeichnis laden');
-    db = await (await fetch('data/cards.json?13')).json();
+    db = await (await fetch('data/cards.json?14')).json();
     byTotal = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       if (!Object.keys(db.cards[kind + id]).length) continue;

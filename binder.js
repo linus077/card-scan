@@ -10,7 +10,7 @@ const View = (() => {
   const face = (c, size = 'low') => (c.pic ? `<span class="pic">${text(c.e)}${img(c.pic, size)}</span>` : `<span class="pic" data-photo="${c.id}">${text(c.e)}</span>`);
 
   function show(id) {
-    for (const s of ['shelf', 'binder', 'settings', 'scan']) $(s).hidden = s !== id;
+    for (const s of ['shelf', 'binder', 'dex', 'settings', 'scan']) $(s).hidden = s !== id;
     $('nav').hidden = id === 'scan';
     for (const b of $('nav').querySelectorAll('[data-go]')) b.toggleAttribute('aria-current', b.dataset.go === (id === 'binder' ? 'shelf' : id));
   }
@@ -136,6 +136,7 @@ const View = (() => {
           <label>Variante<select data-f="variant">${options([...new Set([...own.map((l) => l.v), c.variant])].map((v) => [v, VARIANTS[v] ?? v]), c.variant)}</select></label>
           <label>Zustand<select data-f="cond">${options([['', 'Nicht angegeben'], ['M', 'Mint'], ['NM', 'Near Mint'], ['EX', 'Excellent'], ['GD', 'Good'], ['LP', 'Light Played'], ['PL', 'Played'], ['PO', 'Poor']], c.cond ?? '')}</select></label>
           <label>Bezahlt in €<input data-f="buy" inputmode="decimal" value="${c.buy != null ? String(c.buy).replace('.', ',') : ''}" placeholder="–"></label>
+          ${e.card[3] && (c.dex || !Dex.numbers(c).length) ? `<label class="full">Pokémon<input data-f="dex" value="${esc(c.dex ? Dex.name(c.dex) : '')}" placeholder="Name oder Nummer für den Pokédex" autocomplete="off"></label>` : ''}
           <label class="full">Notiz<input data-f="note" value="${esc(c.note)}" maxlength="200" placeholder="–"></label>
         </div>
         <div class="links">${links(e, c.lang)}</div>
@@ -145,13 +146,13 @@ const View = (() => {
     const leave = () => { close(); draw(); back?.(); };
     const click = (b) => {
       if ('x' in b.dataset) leave();
-      else if ('del' in b.dataset) { const was = Store.binder(c.binder).cover === c.id; Store.remove(c); leave(); toast(`<p><b>${esc(title(e))}</b> entfernt</p>`, [['Rückgängig', () => { if (!Store.binder(c.binder)) return; if (Store.data.cards.some((x) => x.binder === c.binder && x.slot === c.slot)) c.slot = Store.free(c.binder); Store.data.cards.push(c); if (was) Store.binder(c.binder).cover = c.id; Store.save(); open ? draw() : 0; }]]); }
+      else if ('del' in b.dataset) { const was = Store.binder(c.binder).cover === c.id; Store.remove(c); leave(); toast(`<p><b>${esc(title(e))}</b> entfernt</p>`, [['Rückgängig', () => { if (!Store.binder(c.binder)) return; if (Store.data.cards.some((x) => x.binder === c.binder && x.slot === c.slot)) c.slot = Store.free(c.binder); Store.data.cards.push(c); if (was) Store.binder(c.binder).cover = c.id; Store.save(); redraw(); }]]); }
     };
     const change = async (ev) => {
       const f = ev.target.dataset.f, v = ev.target.value; if (!f) return;
       if (f === 'binder') { const to = v === '+' ? (await newBinder())?.id : v; if (to) Store.toBinder(c, to); return paint(true); }
       if (f === 'slot') { Store.move(c, +v); return paint(true); }
-      if (f === 'buy') { const n = parseFloat(v.replace(/\s|€/g, '').replace(',', '.')); c.buy = Number.isFinite(n) && n >= 0 ? n : null; } else c[f] = v;
+      if (f === 'buy') { const n = parseFloat(v.replace(/\s|€/g, '').replace(',', '.')); c.buy = Number.isFinite(n) && n >= 0 ? n : null; } else if (f === 'dex') { const n = Dex.parse(v); if (n || !v.trim()) c.dex = n || undefined; else toast('<p>Dieses Pokémon kenne ich nicht. Bitte den deutschen Namen oder die Nummer eingeben.</p>'); return Store.save(), paint(true); } else c[f] = v;
       Store.save(); if (f === 'lang' || f === 'variant') paint(true);
     };
     paint();
@@ -184,7 +185,7 @@ const View = (() => {
         else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
         Store.set.backup = Date.now(); Store.save(); settings();
       } catch (e) { if (e.name !== 'AbortError') toast('<p>Backup konnte nicht gespeichert werden.</p>'); }
-    } else if ('log' in b.dataset) { const t = Store.data.log.map((x) => [x.r, x.n, x.s, x.l, x.read].join('\t')).join('\n'); try { await navigator.clipboard.writeText(t); b.textContent = 'Kopiert'; } catch { b.textContent = 'Kopieren nicht möglich'; } }
+    } else if ('log' in b.dataset) { const t = Store.data.log.map((x) => [x.r, x.ms ? (x.ms / 1000).toFixed(1) + 's' : '', x.n, x.s, x.l, x.read].join('\t')).join('\n'); try { await navigator.clipboard.writeText(t); b.textContent = 'Kopiert'; } catch { b.textContent = 'Kopieren nicht möglich'; } }
     else if ('clear' in b.dataset) { Store.data.log = []; Store.save(); settings(); }
   };
   $('settings').onchange = async (ev) => {
@@ -198,8 +199,9 @@ const View = (() => {
     const old = Store.data.cards.filter((c) => !c.pic || !(Store.data.prices[c.key]?.t > Date.now() - 864e5)), keys = new Map(old.map((c) => [c.key, c])); if (!keys.size || !navigator.onLine) return;
     const queue = [...keys.values()]; let n = 0;
     await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) { const c = queue.pop(), d = await details(c.e); if (d === undefined) continue; for (const x of old.filter((o) => o.key === c.key && !o.pic && d?.image)) { x.pic = d.image; Store.photo.del(x.id); } n++; } }));
-    if (n) { Store.save(); if (!drag.on) { if (!$('binder').hidden) draw(); else if (!$('shelf').hidden) shelf(); } }
+    if (n) { Store.save(); if (!drag.on) { if (!$('binder').hidden) draw(); else redraw(); } }
   }
-  const redraw = () => { if (!$('shelf').hidden) shelf(); else if (!$('binder').hidden && !drag.on) draw(); };
-  return { shelf, binder, settings, detail, show, refresh, redraw, get open() { return open; } };
+  const away = (id) => { open = null; show(id); };
+  const redraw = () => { if (!$('dex').hidden && $('over').hidden) return Dex.show(true); if (!$('shelf').hidden) shelf(); else if (!$('binder').hidden && !drag.on) draw(); };
+  return { away, face, fill, sheet, close, tilt, shelf, binder, settings, detail, show, refresh, redraw, get open() { return open; } };
 })();

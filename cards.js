@@ -39,7 +39,7 @@ function picture(e, d, photo) {
   const id = e.key + (photo ? '+' : '');
   return found[id] ??= Pictures.find(e, photo).then((o) => o && { url: o.url, cap: o.cap }).catch(() => { delete found[id]; return null; });
 }
-const img = (url, size) => `<img src="${esc(url)}/${size}.webp" alt="" draggable="false" onerror="this.remove()">`;
+const img = (url, size) => `<img src="${esc(url)}/${size}.webp" alt="" loading="lazy" draggable="false" onerror="this.remove()">`;
 const text = (e) => `<span class="txt">${esc(title(e))}<small>${esc(sub(e))}</small></span>`;
 function links(e, l, d) {
   const id = d?.pricing?.cardmarket?.idProduct || e.card[1], n = { DE: 3, EN: 1, JP: 7 }[l];

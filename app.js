@@ -4,7 +4,8 @@ let just = null, hold = 0, scanning = false, loading = null;
 
 const say = (title, hint = '', bad = false) => { $('title').textContent = title; $('hint').textContent = hint; $('frame').classList.toggle('bad', bad); };
 let ref = null, before = null, seen = null, shaky = 0, wrong = new Set(), missing = 0; // ref: Bild der Karte, um die es gerade geht
-let fresh = () => { log = Recog.blank(); frames = 0; empty = 0; ranked = -1; ref = null; wrong = new Set(); missing = 0; };
+let began = 0; // seit wann diese Karte ruhig im Bild ist
+let fresh = () => { began = 0; log = Recog.blank(); frames = 0; empty = 0; ranked = -1; ref = null; wrong = new Set(); missing = 0; };
 
 // ---------- Kamera ----------
 async function camera() {
@@ -61,10 +62,11 @@ async function step(final) {
     if (last && !Pictures.still(last, now) && ++shaky < 8) { busy = false; return; }
     shaky = 0;
   }
-  ref ??= now; seen = now;
+  ref ??= now; seen = now; began ||= Date.now();
   const mine = ref, alive = () => { const v = grab(); return running && ref === mine && (!v || Pictures.same(mine, Pictures.inner(v.c))); };
   let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final, alive: final ? undefined : alive }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
   if (!r) { busy = false; return; }
+  r.ms = Date.now() - began;
   // Nur Nummer und KP gelesen: Das Bild muss auch passen, sonst ist es eine andere Karte mit derselben Nummer
   if (r.list[0]?.same <= 0 && (r.sure || r.exact.length)) {
     const views = r.quads().slice(0, 6).map((q) => [q, Edges.flat(view.c, q, 126)]), open = (r.sure ? [r.list[0]] : r.exact).filter((e) => !wrong.has(e.key)).slice(0, 12);
@@ -166,11 +168,12 @@ async function insert(e, { binder, lang, variant, photo, pic }) {
   Store.save(); View.redraw(); return c;
 }
 function note(e, how, r) {
-  Store.data.log.push({ n: title(e), s: sub(e), l: Store.set.lang[e.set.kind], r: how, read: r?.log ? [[...new Set(r.log.names)].slice(0, 2), [...new Set(r.log.nums)].slice(0, 6), [...new Set(r.log.codes)].slice(0, 4)].map((x) => x.join(' ')).join(' | ') : '' });
+  Store.data.log.push({ n: title(e), s: sub(e), l: Store.set.lang[e.set.kind], r: how, ms: r?.ms, read: r?.log ? [[...new Set(r.log.names)].slice(0, 2), [...new Set(r.log.nums)].slice(0, 6), [...new Set(r.log.codes)].slice(0, 4)].map((x) => x.join(' ')).join(' | ') : '' });
   Store.data.log = Store.data.log.slice(-300); Store.save();
 }
 function added(c, wait) {
-  const paint = () => { const w = worth(c); return `<p><b>${esc(title(c.e))}</b><span>${c.lang} · ${VARIANTS[c.variant]}${w != null ? ' · ' + eur(w) : ''}</span><span>In „${esc(Store.binder(c.binder)?.name)}“</span></p>`; };
+  const first = Dex.news(c).map((n) => `<span class="new">Neu im Pokédex: Nr. ${Dex.no(n)} ${esc(Dex.name(n))}</span>`).join('');
+  const paint = () => { const w = worth(c); return `<p><b>${esc(title(c.e))}</b><span>${c.lang} · ${VARIANTS[c.variant]}${w != null ? ' · ' + eur(w) : ''}</span><span>In „${esc(Store.binder(c.binder)?.name)}“</span>${first}</p>`; };
   const acts = [['Ändern', () => { running = false; View.detail(c, next); }], ['Rückgängig', () => { Store.remove(c); Store.photo.del(c.id); just = null; }]];
   const t = turn; toast(paint(), acts, 12000);
   wait?.then(() => { if (!$('toast').hidden && $('toast').textContent.includes(title(c.e)) && Store.card(c.id)) toast(paint(), acts, 9000); });
