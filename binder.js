@@ -10,7 +10,7 @@ const View = (() => {
   const face = (c, size = 'low') => (c.pic ? `<span class="pic">${text(c.e)}${img(c.pic, size)}</span>` : `<span class="pic" data-photo="${c.id}">${text(c.e)}</span>`);
 
   function show(id) {
-    for (const s of ['shelf', 'binder', 'dex', 'settings', 'scan']) $(s).hidden = s !== id;
+    for (const s of ['shelf', 'binder', 'dex', 'mine', 'settings', 'scan']) $(s).hidden = s !== id;
     $('nav').hidden = id === 'scan';
     for (const b of $('nav').querySelectorAll('[data-go]')) b.toggleAttribute('aria-current', b.dataset.go === (id === 'binder' ? 'shelf' : id));
   }
@@ -168,7 +168,7 @@ const View = (() => {
   function settings() {
     open = null; show('settings'); const s = Store.set, seg = (k, list) => `<div class="seg" role="group">${list.map(([v, t]) => `<button data-set="${k}" data-v="${v}" aria-pressed="${String(s[k]) === v}">${t}</button>`).join('')}</div>`;
     const real = Store.data.log.filter((t) => t.r !== 'nachgeschlagen'), ok = real.filter((t) => t.r === 'sofort').length;
-    $('settings').innerHTML = `<div class="top"><h1><b>Einstellungen</b></h1></div>
+    $('settings').innerHTML = `<div class="top"><h1><b>Optionen</b></h1></div>
       <h2>Nach dem Scan</h2>${seg('quick', [['true', 'Direkt einstecken'], ['false', 'Erst zeigen']])}<p class="note">Bei „Direkt einstecken“ landet eine sicher erkannte Karte sofort im gewählten Binder. Ändern kannst du danach alles.</p>
       <h2>Preis auf den Karten</h2>${seg('price', [['mid', 'Schnitt 7 Tage'], ['low', 'Niedrigster']])}
       <h2>Backup</h2><p class="note">${plural(Store.data.cards.length)}, ${total(Store.data.cards)}. ${s.backup ? 'Zuletzt gesichert am ' + new Date(s.backup).toLocaleDateString('de-AT') + '.' : 'Noch nie gesichert.'} Deine Sammlung liegt nur auf diesem Gerät.</p>
@@ -202,6 +202,6 @@ const View = (() => {
     if (n) { Store.save(); if (!drag.on) { if (!$('binder').hidden) draw(); else redraw(); } }
   }
   const away = (id) => { open = null; show(id); };
-  const redraw = () => { if (!$('dex').hidden && $('over').hidden) return Dex.show(true); if (!$('shelf').hidden) shelf(); else if (!$('binder').hidden && !drag.on) draw(); };
+  const redraw = () => { if (!$('dex').hidden && $('over').hidden) return Dex.show(true); if (!$('mine').hidden && $('over').hidden) return Mine.show(true); if (!$('shelf').hidden) shelf(); else if (!$('binder').hidden && !drag.on) draw(); };
   return { away, face, fill, sheet, close, tilt, shelf, binder, settings, detail, show, refresh, redraw, get open() { return open; } };
 })();

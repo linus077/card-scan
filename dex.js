@@ -36,9 +36,10 @@ const Dex = (() => {
     View.sheet(`<div class="top"><h2>${esc(name(n))}</h2><button class="x" data-x aria-label="Schließen">${icon('x')}</button></div>
       <div class="big-card">${c ? View.face(c, 'high') : `<span class="pic empty">${no(n)}</span>`}</div><p class="line">Nr. ${no(n)} · ${region(n)}</p>
       ${c ? `<button class="btn wide" data-open>Karte ansehen</button>${l.length > 1 ? `<h3>Deine Karten (${l.length})</h3><p class="note">Tippe auf die Karte, die im Pokédex stehen soll.</p><div class="three choose">${l.map((k) => `<button data-c="${k.id}" aria-pressed="${k === c}">${View.face(k)}<b>${esc(sub(k.e))}</b>${k.lang} · ${esc(Store.binder(k.binder)?.name)}</button>`).join('')}</div>` : ''}`
-    : '<p class="line">Noch nicht registriert. Sobald du eine Karte davon einsteckst, erscheint sie hier.</p><button class="btn main wide" data-scan>Karte scannen</button>'}`, (b) => {
+    : '<p class="line">Noch nicht registriert. Sobald du eine Karte davon einsteckst, erscheint sie hier.</p><button class="btn main wide" data-scan>Karte scannen</button><button class="btn wide" data-find>Für die Wunschliste suchen</button>'}`, (b) => {
       if ('x' in b.dataset) { View.close(); show(true); }
       else if ('open' in b.dataset) View.detail(c, () => { show(true); if (owned().has(n)) entry(n); });
+      else if ('find' in b.dataset) Mine.find(() => { show(true); entry(n); }, name(n));
       else if ('scan' in b.dataset) { View.close(); openScan(); }
       else if (b.dataset.c) { Store.data.dex[n] = b.dataset.c; Store.save(); const y = $('over').scrollTop; entry(n); $('over').scrollTop = y; }
     });

@@ -172,9 +172,10 @@ function note(e, how, r) {
   Store.data.log = Store.data.log.slice(-300); Store.save();
 }
 function added(c, wait) {
-  const first = Dex.news(c).map((n) => `<span class="new">Neu im Pokédex: Nr. ${Dex.no(n)} ${esc(Dex.name(n))}</span>`).join('');
+  const first = Dex.news(c).map((n) => `<span class="new">Neu im Pokédex: Nr. ${Dex.no(n)} ${esc(Dex.name(n))}</span>`).join('') + (Mine.wished(c.key) ? '<span class="new">War auf deiner Wunschliste</span>' : '');
+  const wish = Mine.wished(c.key); if (wish) Mine.wish(c.e, false);
   const paint = () => { const w = worth(c); return `<p><b>${esc(title(c.e))}</b><span>${c.lang} · ${VARIANTS[c.variant]}${w != null ? ' · ' + eur(w) : ''}</span><span>In „${esc(Store.binder(c.binder)?.name)}“</span>${first}</p>`; };
-  const acts = [['Ändern', () => { running = false; View.detail(c, next); }], ['Rückgängig', () => { Store.remove(c); Store.photo.del(c.id); just = null; }]];
+  const acts = [['Ändern', () => { running = false; View.detail(c, next); }], ['Rückgängig', () => { Store.remove(c); Store.photo.del(c.id); if (wish) Mine.wish(wish.e, true, wish.pic); just = null; }]];
   const t = turn; toast(paint(), acts, 12000);
   wait?.then(() => { if (!$('toast').hidden && $('toast').textContent.includes(title(c.e)) && Store.card(c.id)) toast(paint(), acts, 9000); });
 }

@@ -14,12 +14,13 @@
 <link rel="icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap">
-<link rel="stylesheet" href="style.css?14">
+<link rel="stylesheet" href="style.css?15">
 </head>
 <body>
 <main id="shelf" class="screen"></main>
 <main id="binder" class="screen" hidden></main>
 <main id="dex" class="screen" hidden></main>
+<main id="mine" class="screen" hidden></main>
 <main id="settings" class="screen" hidden></main>
 <main id="scan" hidden>
   <div id="stage">
@@ -47,7 +48,8 @@
   <button data-go="shelf"><span><svg width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.500"/><path d="M8 3v18M12 8h4"/></svg></span>Binder</button>
   <button data-go="dex"><span><svg width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="10" r="3.500"/><path d="M8 17h8"/></svg></span>Pokédex</button>
   <button data-go="scan" class="scan-btn" aria-label="Karte scannen"><svg width="28" height="28" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8.500" y="7" width="7" height="10" rx="1.200"/></svg></button>
-  <button data-go="settings"><span><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span>Einstellungen</button>
+  <button data-go="mine"><span><svg width="24" height="24" viewBox="0 0 24 24"><rect x="3" y="6" width="11" height="15" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v13"/></svg></span>Karten</button>
+  <button data-go="settings"><span><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span>Optionen</button>
 </nav>
 
 <section id="sheet" class="over" hidden aria-label="Ergebnis"></section>
@@ -61,13 +63,14 @@
 <dialog id="dialog"></dialog>
 
 <script src="vendor/tesseract.min.js"></script>
-<script src="edges.js?14"></script>
-<script src="pictures.js?14"></script>
-<script src="recog.js?14"></script>
-<script src="store.js?14"></script>
-<script src="cards.js?14"></script>
-<script src="binder.js?14"></script>
-<script src="dex.js?14"></script>
-<script src="app.js?14"></script>
+<script src="edges.js?15"></script>
+<script src="pictures.js?15"></script>
+<script src="recog.js?15"></script>
+<script src="store.js?15"></script>
+<script src="cards.js?15"></script>
+<script src="binder.js?15"></script>
+<script src="dex.js?15"></script>
+<script src="mine.js?15"></script>
+<script src="app.js?15"></script>
 </body>
 </html>

@@ -12,9 +12,17 @@ const Recog = (() => {
   const PROMO = [[.05, .935, .3, .04], [.05, .925, .3, .035]];
   let japanese = false, db, byTotal, names, jp, promos, lettered;
 
-  async function init(onStep) {
-    onStep?.('Kartenverzeichnis laden');
-    db = await (await fetch('data/cards.json?14')).json();
+  // Kartenverzeichnis, auch ohne Scanner nutzbar
+  let reading;
+  const data = () => (reading ??= prepare().catch((e) => { reading = null; throw e; }));
+  // Alle Karten eines Sets, z. B. "wxy6". Ohne geladenes Verzeichnis null.
+  function cards(k) {
+    if (!db) return null; const s = db.sets.find((x) => x[3] + x[0] === k); if (!s) return [];
+    const set = { id: s[0], code: s[1], total: s[2], kind: s[3], name: s[4], web: s[6], serie: s[7] };
+    return Object.entries(db.cards[k]).map(([no, card]) => ({ key: k + '-' + no, set, no, card }));
+  }
+  async function prepare() {
+    const db0 = await (await fetch('data/cards.json?15')).json(); db = db0;
     byTotal = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       if (!Object.keys(db.cards[kind + id]).length) continue;
@@ -35,6 +43,10 @@ const Recog = (() => {
         if (!names.has(n)) names.set(n, []); names.get(n).push({ key: kind + id + '-' + no, set, no, card });
       }
     }
+  }
+  async function init(onStep) {
+    onStep?.('Kartenverzeichnis laden');
+    await data();
     onStep?.('Texterkennung laden');
     const abs = (p) => new URL(p, document.baseURI).href;
     const hire = async (lang = 'eng') => { const w = await Tesseract.createWorker(lang, 1, { workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor'), langPath: abs('vendor') }); await w.setParameters({ tessedit_pageseg_mode: '6', user_defined_dpi: '300' }); free.push({ w, lang, mode: '' }); serve(); if (lang === 'jpn') japanese = true; };
@@ -342,5 +354,5 @@ const Recog = (() => {
     }
     return out;
   };
-  return { init, read, scan, search, blank };
+  return { data, cards, init, read, scan, search, blank };
 })();

@@ -1,6 +1,6 @@
 // Sammlung am Gerät: Binder, Karten, Preise und eigene Fotos (IndexedDB)
 const Store = (() => {
-  const blank = () => ({ version: 1, binders: [], cards: [], prices: {}, dex: {}, log: [], settings: { infos: true, price: 'mid', quick: true, target: '', lang: { w: 'DE', a: 'JP' }, hint: true, backup: 0 } });
+  const blank = () => ({ version: 1, binders: [], cards: [], prices: {}, dex: {}, wish: [], log: [], settings: { infos: true, price: 'mid', quick: true, target: '', lang: { w: 'DE', a: 'JP' }, hint: true, backup: 0 } });
   let db, data = blank(), timer, listeners = [];
   const id = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const wait = (q) => new Promise((ok, no) => { q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
