@@ -41,7 +41,7 @@ const View = (() => {
     const pages = Store.pages(open);
     $('binder').innerHTML = `<div class="top"><button class="round-up" data-back aria-label="Zurück zu allen Bindern">${icon('back')}</button><div class="mid"><h1><b>${esc(b.name)}</b></h1><p>${plural(list.length)} · ${total(list)}</p></div><button class="round-up" data-more aria-label="Binder bearbeiten">${icon('more')}</button></div>
       <div class="tools">${picking ? '<p role="status">Welche Karte kommt nach vorne?</p><button data-pick class="ice">Abbrechen</button>' : `<button data-pick${list.length ? '' : ' disabled'}>${icon('star', 18)}Titelkarte</button><label class="sort">Ordnen${icon('down', 17)}<select aria-label="Karten automatisch ordnen">${options([['', 'Ordnen'], ['wert', 'Nach Wert'], ['name', 'Nach Name'], ['set', 'Nach Set und Nummer'], ['lang', 'Nach Sprache'], ['gap', 'Lücken schließen']], '')}</select></label><button data-infos role="switch" aria-checked="${infos}">Infos<i class="switch"></i></button>`}</div>
-      <div id="pages" class="${picking ? 'picking' : ''}">${Array.from({ length: pages }, (_, p) => `<section class="page" aria-label="Seite ${p + 1}"><div class="grid">${Array.from({ length: 9 }, (_, i) => slot(p * 9 + i)).join('')}</div><h2>Seite ${p + 1}</h2></section>`).join('')}</div>
+      <div id="pages" class="${picking ? 'picking' : ''}">${Array.from({ length: pages }, (_, p) => `<section class="page" aria-label="Seite ${p + 1}"><div class="grid">${Array.from({ length: 9 }, (_, i) => slot(p * 9 + i)).join('')}</div><h2>Seite ${p + 1}<button data-shoot="${p}" aria-label="Seite ${p + 1} mit einem Foto füllen">${icon('scan', 17)}Seite scannen</button></h2></section>`).join('')}</div>
       ${list.length ? '' : '<p class="empty-note">Noch leer. Scanne deine erste Karte.</p>'}
       <button class="btn wide" data-page>Seite hinzufügen</button>`;
     $('binder').scrollTop = y; fill($('binder'));
@@ -57,6 +57,7 @@ const View = (() => {
     if (drag.done) { drag.done = false; return; }
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.c) { const c = Store.card(b.dataset.c); if (picking) { Store.binder(open).cover = c.id; Store.save(); picking = false; draw(); } else detail(c); }
+    else if (b.dataset.shoot) Page.open({ binder: open, page: +b.dataset.shoot });
     else if ('back' in b.dataset) shelf();
     else if ('pick' in b.dataset) { picking = !picking; draw(); }
     else if ('infos' in b.dataset) { Store.set.infos = !Store.set.infos; Store.save(); draw(); }

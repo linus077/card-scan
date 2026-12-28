@@ -22,7 +22,7 @@ const Recog = (() => {
     return Object.entries(db.cards[k]).map(([no, card]) => ({ key: k + '-' + no, set, no, card }));
   }
   async function prepare() {
-    const db0 = await (await fetch('data/cards.json?15')).json(); db = db0;
+    const db0 = await (await fetch('data/cards.json?16')).json(); db = db0;
     byTotal = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       if (!Object.keys(db.cards[kind + id]).length) continue;

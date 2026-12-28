@@ -45,6 +45,6 @@ const Dex = (() => {
     });
     $('over').scrollTop = 0; View.fill($('over')); if (c) View.tilt();
   }
-  return { show, numbers, news, name, no, parse, NAMES };
+  return { show, owned, numbers, news, name, no, parse, NAMES };
 })();
 View.dex = () => Dex.show();

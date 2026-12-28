@@ -72,5 +72,37 @@ const Edges = (() => {
     g.putImageData(img, 0, 0);
     return c;
   }
-  return { find, flat };
+  // Eine Binder-Seite: Lage der 3 x 3 Karten im Foto. Ergebnis: äußere Ecken und Abstände (in Kartenbreiten und -höhen)
+  function page(src) {
+    const k = 250 / Math.max(src.width, src.height), W = Math.round(src.width * k), H = Math.round(src.height * k), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+    const m = document.createElement('canvas'); m.width = W * 3; m.height = H * 3; const n = m.getContext('2d'); n.imageSmoothingQuality = 'high'; n.drawImage(src, 0, 0, m.width, m.height); g.drawImage(m, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H).data, V = new Float32Array(W * H), U = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      let a = 0, b = 0; for (let j = 0; j < 3; j++) { const p = (y * W + x) * 4 + j, w = W * 4; a = Math.max(a, Math.abs(d[p + 4] * 2 + d[p + 4 - w] + d[p + 4 + w] - d[p - 4] * 2 - d[p - 4 - w] - d[p - 4 + w])); b = Math.max(b, Math.abs(d[p + w] * 2 + d[p + w - 4] + d[p + w + 4] - d[p - w] * 2 - d[p - w - 4] - d[p - w + 4])); }
+      V[y * W + x] = Math.min(1, Math.max(0, a - b * .5) / 110); U[y * W + x] = Math.min(1, Math.max(0, b - a * .5) / 110);
+    }
+    // Summen entlang der Spalten und Zeilen, leicht verbreitert, damit schräge Kanten mitzählen
+    const SV = new Float32Array(W * (H + 1)), SU = new Float32Array((W + 1) * H);
+    for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) SV[(y + 1) * W + x] = SV[y * W + x] + Math.max(V[y * W + x], x ? V[y * W + x - 1] : 0, x < W - 1 ? V[y * W + x + 1] : 0);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) SU[y * (W + 1) + x + 1] = SU[y * (W + 1) + x] + Math.max(U[y * W + x], y ? U[(y - 1) * W + x] : 0, y < H - 1 ? U[(y + 1) * W + x] : 0);
+    const vert = (x, a, b) => (x < 0 || x >= W ? 0 : (SV[Math.min(H, b) * W + x] - SV[Math.max(0, a) * W + x]) / (b - a)), hori = (y, a, b) => (y < 0 || y >= H ? 0 : (SU[y * (W + 1) + Math.min(W, b)] - SU[y * (W + 1) + Math.max(0, a)]) / (b - a));
+    const score = (x0, y0, w, px, py) => {
+      const h = w * 88 / 63; let s = 0;
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        const x = Math.round(x0 + i * px), y = Math.round(y0 + j * py), X = Math.round(x0 + i * px + w), Y = Math.round(y0 + j * py + h), a = Math.round(y + .1 * h), b = Math.round(Y - .1 * h), e = Math.round(x + .1 * w), f = Math.round(X - .1 * w);
+        const l = vert(x, a, b), r = vert(X, a, b), t = hori(y, e, f), u = hori(Y, e, f); s += l + r + t + u + 2 * Math.min(l, r, t, u);
+      }
+      return s * (.75 + .25 * Math.min(1, 3 * px / W)); // die größte passende Seite gewinnt
+    };
+    let top = []; const out = -.02;
+    for (let w = Math.min(W, H * .72) * .15; w < Math.min(W, H * .72) * .33; w += 1.5) for (let px = w * 1.02; px < w * 1.36; px += 2) for (let py = w * 88 / 63 * 1.02; py < w * 88 / 63 * 1.26; py += 2)
+      for (let x = out * W; x + 2 * px + w < W * 1.02; x += 2) for (let y = out * H; y + 2 * py + w * 88 / 63 < H * 1.02; y += 2) { const s = score(x, y, w, px, py); if (top.length < 12 || s > top[11][0]) { top.push([s, x, y, w, px, py]); top.sort((a, b) => b[0] - a[0]); top.length = Math.min(12, top.length); } }
+    if (!top.length) return null;
+    let best = top[0];
+    for (const start of top.slice(0, 6)) { let now = start; for (const step of [1, .5]) for (let turn = 0; turn < 12; turn++) { let better = null; for (let i = 1; i < 6; i++) for (const v of [-step, step]) { const t = [...now]; t[i] += v; t[0] = score(...t.slice(1)); if (t[0] > (better ?? now)[0] + 1e-6) better = t; } if (!better) break; now = better; } if (now[0] > best[0]) best = now; }
+    const [s, x, y, w, px, py] = best, h = w * 88 / 63, X = x + 2 * px + w, Y = y + 2 * py + h;
+    return { s, gx: px / w - 1, gy: py / h - 1, q: [[x, y], [X, y], [X, Y], [x, Y]].map((p) => p.map((v) => v / k)) };
+  }
+  return { find, flat, page };
 })();

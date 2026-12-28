@@ -67,45 +67,55 @@ async function step(final) {
   let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final, alive: final ? undefined : alive }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
   if (!r) { busy = false; return; }
   r.ms = Date.now() - began;
-  // Nur Nummer und KP gelesen: Das Bild muss auch passen, sonst ist es eine andere Karte mit derselben Nummer
-  if (r.list[0]?.same <= 0 && (r.sure || r.exact.length)) {
-    const views = r.quads().slice(0, 6).map((q) => [q, Edges.flat(view.c, q, 126)]), open = (r.sure ? [r.list[0]] : r.exact).filter((e) => !wrong.has(e.key)).slice(0, 12);
-    let l = open.length ? await Pictures.rank(open, views.map((v) => v[1])).catch(() => []) : [];
-    for (const e of l) if (e.s !== null && e.s < OTHER) wrong.add(e.key);
-    l = l.filter((e) => !wrong.has(e.key)); const [x, y] = l, take = (e) => { r = { ...r, sure: true, list: [e, ...r.list.filter((o) => o.key !== e.key && !wrong.has(o.key))].slice(0, 3), card: e.s ? Edges.flat(view.c, views[e.view][0], r.w) : r.card }; };
-    if (r.sure) { if (!x) r.sure = false; }
-    else if (x?.s >= .46 && x.s - Math.max(0, y?.s ?? 0) >= .1) take(x);
-    else if (l.length === 1 && x.s === null && x.life > 0) take(x); // alle anderen mit dieser Nummer sind am Bild ausgeschieden
-    if (wrong.size) { r.list = r.list.filter((e) => !wrong.has(e.key)); r.pool = r.pool.filter((e) => !wrong.has(e.key)); }
-  }
+  r = await judge(r, view.c, wrong);
   const card = r.card; busy = false; frames++;
   if (!final && !running) return;
   if (r.sure) { shot = card; running = false; navigator.vibrate?.(30); return result(r); }
   // Nicht eindeutig: Bilder der möglichen Karten mit dem Foto vergleichen
   if (r.pool?.length && (final || (r.name ? frames % 2 === 1 : frames >= 4))) {
     busy = true; say('Vergleiche die Bilder', '');
-    let list = [], quads = []; try { quads = r.quads(); ranked = (ranked + 1) % Math.max(1, Math.ceil(r.pool.length / 30)); r.pool = final ? r.pool : [...r.pool.slice(ranked * 30), ...r.pool.slice(0, ranked * 30)].slice(0, 30); list = await Pictures.rank(r.pool, quads.map((q) => Edges.flat(view.c, q, 126))); } catch {}
+    ranked = (ranked + 1) % Math.max(1, Math.ceil(r.pool.length / 30)); const out = await decide(r, view.c, final, frames, ranked);
     busy = false; if (!final && !running) return;
-        const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
-    const cut = (e) => Edges.flat(view.c, quads[e.view], r.w), blind = r.pool.filter((e) => list.find((l) => l.key === e.key)?.s == null);
-    const stop = (out, img) => { shot = img ?? card; running = false; navigator.vibrate?.(30); return result({ ...r, ...out }); };
-    // Dasselbe Bild gibt es auch als Promo ohne Datenbankbild: ohne gelesene Nummer nachfragen
-    const twins = clear && !x.votes ? blind.filter((e) => e.set.serie === x.set.serie && e.same > 0 && (e.card[3] === x.card[3])) : [];
-    if (twins.length) { if (final || frames >= 3) return stop({ list: [x, ...twins].slice(0, 6) }, cut(x)); }
-    else if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
-    else if (x?.s >= .4 && (x.life >= 0 || x.s >= .55)) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 6) }, cut(x)); }
-    // Passt kein Bild, bleiben beim Namen nur Karten ohne Datenbankbild. Ohne Namen sind die Vorschläge dann falsch.
-    else {
-      const left = r.name || blind.length === list.length ? blind : [];
-      if (left.length && (final || frames >= (r.name ? 4 : 6))) return stop({ list: left.slice(0, 6) });
-      if (final && r.name) return stop({ list: list.slice(0, 3) });
-    }
+    if (out) { shot = out.img; running = false; navigator.vibrate?.(30); return result(out.r); }
     if (!final) say('Karte in den Rahmen halten', 'Löst von selbst aus, sobald sie lesbar ist.');
   }
   // Nummer mehrfach gelesen, aber keine passende Karte: Sie fehlt im Verzeichnis
   if (r.no && !r.list.length && !r.name && (final || ++missing >= 2)) { shot = card; const no = r.no; fresh(); ref = seen; hold = Date.now(); return say('Karte fehlt im Verzeichnis', `Nummer ${no} kenne ich noch nicht. Such sie über den Namen.`, true); }
   if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, Spiegelung vermeiden oder die Karte suchen.', true); }
   if (frames >= 9 || !r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Näher ran, bis die Nummer unten scharf ist. Spiegelung vermeiden.', true); }
+}
+async function judge(r, c, wrong) {
+  // Nur Nummer und KP gelesen: Das Bild muss auch passen, sonst ist es eine andere Karte mit derselben Nummer
+  if (r.list[0]?.same <= 0 && (r.sure || r.exact.length)) {
+    const views = r.quads().slice(0, 6).map((q) => [q, Edges.flat(c, q, 126)]), open = (r.sure ? [r.list[0]] : r.exact).filter((e) => !wrong.has(e.key)).slice(0, 12);
+    let l = open.length ? await Pictures.rank(open, views.map((v) => v[1])).catch(() => []) : [];
+    for (const e of l) if (e.s !== null && e.s < OTHER) wrong.add(e.key);
+    l = l.filter((e) => !wrong.has(e.key)); const [x, y] = l, take = (e) => { r = { ...r, sure: true, list: [e, ...r.list.filter((o) => o.key !== e.key && !wrong.has(o.key))].slice(0, 3), card: e.s ? Edges.flat(c, views[e.view][0], r.w) : r.card }; };
+    if (r.sure) { if (!x) r.sure = false; }
+    else if (x?.s >= .46 && x.s - Math.max(0, y?.s ?? 0) >= .1) take(x);
+    else if (l.length === 1 && x.s === null && x.life > 0) take(x); // alle anderen mit dieser Nummer sind am Bild ausgeschieden
+    if (wrong.size) { r.list = r.list.filter((e) => !wrong.has(e.key)); r.pool = r.pool.filter((e) => !wrong.has(e.key)); }
+  }
+  return r;
+}
+// Nicht eindeutig gelesen: mögliche Karten am Bild vergleichen. Ergebnis null heißt: weiter lesen.
+async function decide(r, c, final, frames, part) {
+  let list = [], quads = []; try { quads = r.quads(); r.pool = final ? r.pool : [...r.pool.slice(part * 30), ...r.pool.slice(0, part * 30)].slice(0, 30); list = await Pictures.rank(r.pool, quads.map((q) => Edges.flat(c, q, 126))); } catch {}
+      const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
+  const cut = (e) => Edges.flat(c, quads[e.view], r.w), blind = r.pool.filter((e) => list.find((l) => l.key === e.key)?.s == null);
+  const stop = (out, img) => ({ r: { ...r, ...out }, img: img ?? r.card });
+  // Dasselbe Bild gibt es auch als Promo ohne Datenbankbild: ohne gelesene Nummer nachfragen
+  const twins = clear && !x.votes ? blind.filter((e) => e.set.serie === x.set.serie && e.same > 0 && (e.card[3] === x.card[3])) : [];
+  if (twins.length) { if (final || frames >= 3) return stop({ list: [x, ...twins].slice(0, 6) }, cut(x)); }
+  else if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
+  else if (x?.s >= .4 && (x.life >= 0 || x.s >= .55)) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 6) }, cut(x)); }
+  // Passt kein Bild, bleiben beim Namen nur Karten ohne Datenbankbild. Ohne Namen sind die Vorschläge dann falsch.
+  else {
+    const left = r.name || blind.length === list.length ? blind : [];
+    if (left.length && (final || frames >= (r.name ? 4 : 6))) return stop({ list: left.slice(0, 6) });
+    if (final && r.name) return stop({ list: list.slice(0, 3) });
+  }
+  return null;
 }
 const OTHER = .22; // so wenig ähnlich ist nur eine andere Karte
 let round = 0;
@@ -139,14 +149,14 @@ $('file').onchange = async (e) => {
   running = false; const f = $('frame').getBoundingClientRect();
   view.base = Math.max(f.width / photo.width, f.height / photo.height); view.s = view.base;
   view.x = f.left + (f.width - photo.width * view.s) / 2; view.y = f.top + (f.height - photo.height * view.s) / 2;
-  $('photo').hidden = false; $('video').hidden = true; $('zoomer').hidden = false; $('zoom').max = 700; $('zoom').value = 100; $('lamp').hidden = true; place(); resume();
+  $('photo').hidden = false; $('video').hidden = true; $('zoomer').hidden = false; $('whole').hidden = true; $('zoom').max = 700; $('zoom').value = 100; $('lamp').hidden = true; place(); resume();
 };
 const place = () => { $('photo').style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`; };
 $('zoom').oninput = () => { const f = $('frame').getBoundingClientRect(), cx = f.left + f.width / 2, cy = f.top + f.height / 2, s = view.base * $('zoom').value / 100; view.x = cx - (cx - view.x) * s / view.s; view.y = cy - (cy - view.y) * s / view.s; view.s = s; place(); };
 let drag; $('stage').onpointerdown = (e) => { if (photo) { drag = [e.clientX - view.x, e.clientY - view.y]; $('stage').setPointerCapture(e.pointerId); } };
 $('stage').onpointermove = (e) => { if (drag) { view.x = e.clientX - drag[0]; view.y = e.clientY - drag[1]; place(); } };
 $('stage').onpointerup = $('stage').onpointercancel = () => { drag = null; };
-function live() { photo = null; $('photo').hidden = true; $('video').hidden = false; $('zoomer').hidden = true; if (track) $('lamp').hidden = !track.getCapabilities?.().torch; }
+function live() { photo = null; $('photo').hidden = true; $('video').hidden = false; $('zoomer').hidden = true; $('whole').hidden = false; if (track) $('lamp').hidden = !track.getCapabilities?.().torch; }
 
 // ---------- Einstecken ----------
 $('target').onchange = async () => {
@@ -159,8 +169,8 @@ function targets() { $('target').innerHTML = binders(Store.set.target, [['-', 'N
 const small = (c) => { const k = document.createElement('canvas'); k.width = 480; k.height = Math.round(480 * 88 / 63); k.getContext('2d').drawImage(c, 0, 0, k.width, k.height); return k.toDataURL('image/jpeg', .82); };
 const entry = (e) => ({ key: e.key, no: e.no, set: e.set, card: e.card });
 // Karte speichern. Preis und Bild kommen nach, das eigene Foto bleibt nur, wenn es kein anderes Bild gibt.
-async function insert(e, { binder, lang, variant, photo, pic }) {
-  const c = Store.addCard({ key: e.key, e: entry(e), binder, lang, variant: variant ?? Store.data.prices[e.key]?.lines[0]?.v ?? 'normal', pic: pic?.url ?? '' });
+async function insert(e, { binder, lang, variant, photo, pic, slot }) {
+  const c = Store.addCard({ key: e.key, e: entry(e), binder, lang, variant: variant ?? Store.data.prices[e.key]?.lines[0]?.v ?? 'normal', pic: pic?.url ?? '', ...(slot >= 0 ? { slot } : {}) });
   if (!pic && photo) await Store.photo.put(c.id, small(photo)).catch(() => {});
   const d = await details(e);
   if (!variant && d) c.variant = lines(d)[0]?.v ?? c.variant;
@@ -267,13 +277,14 @@ $('hits').onclick = (ev) => { const b = ev.target.closest('button'); if (!b) ret
 $('search').querySelector('[data-close]').onclick = resume;
 
 // ---------- Scanner öffnen und schließen ----------
+const engine = () => (loading ??= Recog.init((t) => { if (scanning) say('Scanner lädt', t + ' …'); }).then(() => { ready = true; $('shoot').disabled = false; }).catch((e) => { loading = null; throw e; }));
+$('whole').onclick = () => Page.open();
 async function openScan() {
   scanning = true; View.show('scan'); targets(); just = null; hold = 0; if (photo) live();
   const cam = camera();
   if (!ready) {
     say('Scanner lädt', 'Beim ersten Mal dauert es etwas.');
-    try { await (loading ??= Recog.init((t) => { if (scanning) say('Scanner lädt', t + ' …'); })); } catch { loading = null; return say('Scanner konnte nicht laden', 'Prüf die Verbindung und öffne den Scanner noch einmal.', true); }
-    ready = true; $('shoot').disabled = false;
+    try { await engine(); } catch { return say('Scanner konnte nicht laden', 'Prüf die Verbindung und öffne den Scanner noch einmal.', true); }
   }
   if (!await cam && scanning && !photo) return say('Kein Zugriff auf die Kamera', 'Erlaube die Kamera und öffne den Scanner noch einmal, oder nimm unten rechts ein Foto.', true);
   if (scanning) resume();

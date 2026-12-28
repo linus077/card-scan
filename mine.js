@@ -94,11 +94,11 @@ const Mine = (() => {
     details(e).then(async (r) => { d = r; again(); if (!pic) { pic = (await picture(e, d))?.url ?? ''; const w = wished(e.key); if (w && pic) { w.pic = pic; Store.save(); } again(); } });
   }
   // Suche im ganzen Verzeichnis
-  async function find(back, start = '') {
+  async function find(back, start = '', use) { // use: Karte nur auswählen
     let hits = []; look.now = '';
     View.sheet(`<div class="top"><h2>Karte suchen</h2><button class="x" data-x aria-label="Schließen">${icon('x')}</button></div><input class="field" id="wq" type="search" value="${esc(start)}" placeholder="Name oder Nummer, z. B. 164/172" autocomplete="off" aria-label="Name oder Nummer"><div id="whits"></div>`, (b) => {
       if ('x' in b.dataset) { View.close(); back(); }
-      else if (b.dataset.i) { const v = $('wq').value; look(hits[b.dataset.i], () => find(back, v)); }
+      else if (b.dataset.i) { const v = $('wq').value; use ? use(hits[b.dataset.i]) : look(hits[b.dataset.i], () => find(back, v)); }
     });
     const run = () => { hits = Recog.search($('wq').value); $('whits').innerHTML = hits.map((e, i) => `<button class="row" data-i="${i}"><span>${esc(title(e))}<small>${esc(e.set.name)}</small></span><span>${wished(e.key) ? `<i class="mark">${heart(true, 15)}</i> ` : ''}${esc(sub(e))}</span></button>`).join('') || ($('wq').value.trim().length > 1 ? '<p class="note">Keine Karte gefunden.</p>' : ''); };
     if (!start) $('wq').focus(); $('whits').innerHTML = '<p class="note">Verzeichnis lädt …</p>';

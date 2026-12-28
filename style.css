@@ -8,7 +8,7 @@ button { border: 0; background: none; cursor: pointer; touch-action: manipulatio
 :focus-visible { outline: 3px solid var(--ice); outline-offset: 3px; }
 h1, h2, p { margin: 0; }
 /* Kartenrahmen so hoch, dass darunter immer Platz für Hinweis und Knöpfe bleibt */
-#scan { --card: min(calc((100vw - 44px) * 88 / 63), calc(var(--h, 100vh) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 280px)); position: fixed; inset: 0; background: #10262f; }
+#scan { --card: min(calc((100vw - 44px) * 88 / 63), calc(var(--h, 100vh) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 306px)); position: fixed; inset: 0; background: #10262f; }
 #stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
 #video { width: 100%; height: 100%; object-fit: cover; }
 #photo { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -175,7 +175,7 @@ label.btn:focus-within { outline: 3px solid var(--ice); }
 #dialog::backdrop { background: rgba(4, 18, 24, .7); }
 #dialog h2 { font-size: 21px; line-height: 26px; font-weight: 600; } #dialog p { margin-top: 8px; font-size: 15px; line-height: 21px; }
 #dialog #answer { margin-top: 14px; }
-#over { z-index: 20; } #sheet, #search { z-index: 15; }
+#over { z-index: 20; } #sheet, #search, #page { z-index: 15; }
 
 /* Vom Home-Bildschirm: iOS rechnet die Höhe sonst ohne die Statusleiste, unten bleibt ein Streifen frei */
 @media (display-mode: standalone) { html, body { height: 100vh; } }
@@ -236,3 +236,21 @@ label.btn:focus-within { outline: 3px solid var(--ice); }
 .sets small { font-size: 14px; } .sets .meter { background: rgba(255, 255, 255, .16); } .sets .meter i { background: var(--ice); }
 .love { padding: 0; width: 26px; height: 26px; border-radius: 13px; color: var(--ice); display: grid; place-items: center; }
 .mark { color: var(--ice); vertical-align: -2px; } .with { display: flex; align-items: center; gap: 9px; }
+
+/* Ganze Seite scannen */
+#whole { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 108px); height: 44px; padding: 0 18px; border-radius: 22px; background: rgba(6, 26, 34, .72); font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.page h2 { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
+.page h2 button { min-height: 40px; padding: 0; display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--ice); }
+.mini { width: 132px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; padding: 12px; margin-top: 26px; border-radius: 16px; background: rgba(6, 26, 34, .4); }
+.mini i { aspect-ratio: 63 / 88; border-radius: 4px; background: rgba(139, 230, 240, .3); border: 1px solid var(--ice); }
+label.btn { position: relative; }
+.tips { margin: 24px auto 0; padding-left: 20px; font-size: 15px; line-height: 21px; } .tips li + li { margin-top: 6px; }
+.photo { position: relative; margin-top: 14px; border-radius: 14px; touch-action: pan-y; } .photo canvas { display: block; width: 100%; border-radius: 14px; } .photo svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.photo polygon { fill: rgba(139, 230, 240, .1); stroke: var(--ice); stroke-linejoin: round; } .photo .hit { fill: transparent; touch-action: none; cursor: grab; } .photo .dot { fill: #fff; stroke: #0b7488; pointer-events: none; }
+.nine { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; margin-top: 12px; }
+.nine button { position: relative; padding: 0; text-align: left; align-self: start; font-size: 14px; line-height: 18px; }
+.nine b { display: block; margin-top: 6px; font-weight: 600; overflow-wrap: anywhere; } .nine small { display: block; font-size: 13px; line-height: 17px; }
+.nine .pic { border-radius: 8px; } .nine .ok .pic { border-color: var(--ice); } .nine .ask .pic { border: 2px solid #ffc56b; } .nine .wait canvas, .nine .none canvas, .nine .skip canvas { opacity: .38; }
+.nine .read .pic { animation: reading 1s infinite alternate ease-in-out; } @keyframes reading { from { box-shadow: 0 0 0 1px var(--ice); } to { box-shadow: 0 0 0 5px rgba(139, 230, 240, .45); } }
+.tag { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); height: 26px; padding: 0 10px; border-radius: 13px; background: #fff; color: var(--night); font: 600 14px/26px Outfit, system-ui, sans-serif; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); } .tag.ask { background: #ffc56b; padding: 0; width: 26px; text-align: center; }
+.btn:disabled { opacity: .55; }
