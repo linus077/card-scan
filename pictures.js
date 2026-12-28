@@ -37,7 +37,7 @@ const Pictures = (() => {
 
   // Mögliche Karten nach Ähnlichkeit mit dem Foto ordnen. views: dasselbe Foto, verschieden zugeschnitten
   async function rank(entries, views) {
-    table ??= await (await fetch('data/alt.json?9')).json();
+    table ??= await (await fetch('data/alt.json?13')).json();
     const mine = views.map((v) => shifts(v)), seen = {};
     const get = (url) => (seen[url] ??= Promise.race([load(url), new Promise((r) => setTimeout(() => r(null), 4000))]));
     return (await Promise.all(entries.map(async (e) => {
@@ -53,18 +53,16 @@ const Pictures = (() => {
       return { ...e, s, view };
     }))).sort((a, b) => (b.s ?? -1) - (a.s ?? -1));
   }
-  // Hat sich die Karte vor der Kamera geändert? Großzügig bei kleinen Bewegungen
   // Verglichen wird nur das Innere, der Kartenrand sieht bei allen Karten gleich aus
-  let last = null;
   function inner(view) {
     const c = document.createElement('canvas'); c.width = 126; c.height = 176;
     c.getContext('2d').drawImage(view, .2 * view.width, .14 * view.height, .6 * view.width, .6 * view.height, 0, 0, 126, 176); return c;
   }
   const steady = (a, b) => { const t = thumb(b); return Math.max(...[-.12, -.06, 0, .06, .12].flatMap((dx) => [-.1, -.05, 0, .05, .1].map((dy) => dot(thumb(a, dx, dy), t)))); };
-  function changed(view) {
-    const now = inner(view), old = last; last = now;
-    return !!old && steady(old, now) < .3;
-  }
+  // Liegt noch dieselbe Karte vor der Kamera? Kleine Bewegungen sind erlaubt.
+  const same = (a, b) => dot(thumb(a), thumb(b)) >= .5 || steady(a, b) >= .3;
+  // Hält die Kamera gerade still?
+  const still = (a, b) => dot(thumb(a), thumb(b)) >= .55;
 
   async function find(e, photo) {
     const { kind, serie, id } = e.set, path = `${serie}/${id}/${e.no}`;
@@ -75,7 +73,7 @@ const Pictures = (() => {
     const n = hits.findIndex(Boolean); if (n >= 0) return { url: hits[n].url, cap: cap(same[n].l) };
     if (kind === 'w' && !photo) return null; // ohne Foto lässt sich die Zuordnung nicht prüfen
     // 2. dieselbe Zeichnung in einem anderen Set
-    table ??= await (await fetch('data/alt.json?9')).json();
+    table ??= await (await fetch('data/alt.json?13')).json();
     // "+" = asiatisches Set, "?" = nur dieselben Werte, dann entscheidet der Bildvergleich
     const list = await Promise.all((table[e.key] ?? []).map(async (p) => {
       const mark = /^[+?]/.test(p) ? p[0] : '', file = mark ? p.slice(1) : p;
@@ -91,5 +89,5 @@ const Pictures = (() => {
     return e.card[3] || safe.length === 1 ? safe[0] ?? null : null;
   }
   const LIMIT = .4;
-  return { find, similar, load, rank, changed, inner, steady };
+  return { find, similar, load, rank, inner, steady, same, still };
 })();

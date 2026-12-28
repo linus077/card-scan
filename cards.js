@@ -43,7 +43,7 @@ const img = (url, size) => `<img src="${esc(url)}/${size}.webp" alt="" draggable
 const text = (e) => `<span class="txt">${esc(title(e))}<small>${esc(sub(e))}</small></span>`;
 function links(e, l, d) {
   const id = d?.pricing?.cardmarket?.idProduct || e.card[1], n = { DE: 3, EN: 1, JP: 7 }[l];
-  const cm = id ? `https://www.cardmarket.com/de/Pokemon/Products?idProduct=${id}${n ? '&language=' + n : ''}` : `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${encodeURIComponent(e.card[0])}`;
+  const cm = id ? `https://www.cardmarket.com/de/Pokemon/Products?idProduct=${id}${n ? '&language=' + n : ''}` : `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${encodeURIComponent(e.set.kind === 'a' && e.card[4] || e.card[0])}`;
   return `<a href="${cm}" target="_blank" rel="noopener">Cardmarket</a>` + (e.set.kind === 'w' && e.set.web ? `<a href="https://www.tcgdex.net/database/${esc(e.set.web)}/${encodeURIComponent(e.no)}-${encodeURIComponent(slug(e.card[4] || e.card[0]))}" target="_blank" rel="noopener">TCGdex</a>` : '');
 }
 const options = (list, now) => list.map(([v, t]) => `<option value="${esc(v)}"${v === now ? ' selected' : ''}>${esc(t)}</option>`).join('');

@@ -7,23 +7,25 @@ const Recog = (() => {
   const NUM_OLD = [[.72, .938, .22, .036], [.76, .93, .2, .04], [.7, .925, .25, .03], [.78, .92, .18, .045]]; // ältere Karten: Nummer unten rechts
   const HP = [[.72, .035, .17, .05], [.6, .055, .25, .055]];
   const NAME = [[.18, .035, .5, .05], [.12, .03, .6, .09], [.2, .03, .42, .06]];
+  const NAME_JP = [[.18, .03, .5, .055], [.2, .02, .42, .075], [.15, .035, .5, .05]];
   const ENERGY = [.03, .08, .56, .06]; // Energiekarten: Name etwas tiefer
   const PROMO = [[.05, .935, .3, .04], [.05, .925, .3, .035]];
-  let worker, db, byTotal, names, promos, lettered;
+  let japanese = false, db, byTotal, names, jp, promos, lettered;
 
   async function init(onStep) {
     onStep?.('Kartenverzeichnis laden');
-    db = await (await fetch('data/cards.json?9')).json();
+    db = await (await fetch('data/cards.json?13')).json();
     byTotal = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       if (!Object.keys(db.cards[kind + id]).length) continue;
       (byTotal[total] ??= []).push({ id, code, total, kind, name, web, serie });
     }
     // Namen (deutsch und englisch) zum Vergleichen, ohne Zusätze wie ex oder VMAX
-    names = new Map(); promos = {}; lettered = {};
+    names = new Map(); jp = new Map(); promos = {}; lettered = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       const set = { id, code, total, kind, name, web, serie }, list = db.cards[kind + id];
       if (/^(MEP|SVP|MEE|SVE|S-P|SV-P|M-P)$/.test(code)) promos[code] = set;
+      if (kind === 'a') for (const [no, card] of Object.entries(list)) { const n = jpKey(card[0]); if (new Set(n).size < 3) continue; if (!jp.has(n)) jp.set(n, []); jp.get(n).push({ key: 'a' + id + '-' + no, set, no, card }); }
       if (kind === 'w') for (const [no, card] of Object.entries(list)) if (/^(TG|GG|RC|SV)\d+$/.test(no)) (lettered[no.replace(/([A-Z])0+/, '$1')] ??= []).push({ key: 'w' + id + '-' + no, set, no, card });
       if (kind === 'w') for (const [no, card] of Object.entries(list)) for (const t of new Set([card[0], card[4]])) {
         const n = short(t); if (n.length < 4) continue;
@@ -35,8 +37,10 @@ const Recog = (() => {
     }
     onStep?.('Texterkennung laden');
     const abs = (p) => new URL(p, document.baseURI).href;
-    worker = await Tesseract.createWorker('eng', 1, { workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor'), langPath: abs('vendor') });
-    await worker.setParameters({ tessedit_pageseg_mode: '6', user_defined_dpi: '300' });
+    const hire = async (lang = 'eng') => { const w = await Tesseract.createWorker(lang, 1, { workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor'), langPath: abs('vendor') }); await w.setParameters({ tessedit_pageseg_mode: '6', user_defined_dpi: '300' }); free.push({ w, lang, mode: '' }); serve(); if (lang === 'jpn') japanese = true; };
+    await hire();
+    // Weitere Leser im Hintergrund dazuholen: mehrere Stellen der Karte gleichzeitig lesen
+    (async () => { await hire('jpn'); for (let i = Math.min(3, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)); i > 1; i--) await hire(); })().catch(() => {});
     return { cards: Object.values(db.cards).reduce((n, o) => n + Object.keys(o).length, 0), date: db.stand };
   }
 
@@ -81,10 +85,24 @@ const Recog = (() => {
   }
 
   const GALLERY = 'TGRCSV0123456789/', ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-', MARK = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-', DIGITS = '0123456789/', TEXT = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let mode = '';
-  async function ocr(canvas, chars) {
-    if (mode !== chars) { await worker.setParameters({ tessedit_char_whitelist: chars }); mode = chars; }
-    return (await worker.recognize(canvas)).data.text.replace(/\s+/g, '');
+  const free = [], queue = [], KANA = 'japanisch';
+  function serve() {
+    for (let n = 0; n < queue.length;) {
+      const lang = queue[n].chars === KANA ? 'jpn' : 'eng', fit = free.filter((f) => f.lang === lang); if (!fit.length) { n++; continue; }
+      const job = queue.splice(n, 1)[0], f = fit.find((x) => x.mode === job.chars) ?? fit[0]; free.splice(free.indexOf(f), 1);
+      (async () => {
+        if (f.mode !== job.chars && lang === 'eng') { await f.w.setParameters({ tessedit_char_whitelist: job.chars }); f.mode = job.chars; }
+        return (await f.w.recognize(job.make())).data.text.replace(/\s+/g, '');
+      })().then(job.ok, job.no).finally(() => { free.push(f); serve(); });
+    }
+  }
+  // Eine Stelle der Karte lesen. Dieselbe Stelle wird nur einmal gelesen, auch wenn sie vorab angefordert wurde.
+  const done = new WeakMap();
+  function ocr(card, area, sx, sy, chars, opts = {}) {
+    if (!done.has(card)) done.set(card, new Map());
+    const seen = done.get(card), key = [area, sx, sy, chars, !!opts.local, !!opts.invert].join();
+    if (!seen.has(key)) { const p = new Promise((ok, no) => { queue.push({ make: () => crop(card, area, sx, sy, opts), chars, ok, no }); }); p.catch(() => {}); seen.set(key, p); serve(); }
+    return seen.get(key);
   }
   const letters = (t) => String(t ?? '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
   const short = (t) => letters(String(t ?? '').replace(/[\s-]+(ex|gx|v|vmax|vstar|v-union|lv\.?\s?x|break)$/i, ''));
@@ -102,6 +120,26 @@ const Recog = (() => {
     if (!t) return 0; const k = Object.keys(HUES).find((n) => e.card.some((x) => typeof x === 'string' && x.includes(n)));
     if (!k) return t.sat < .3 || t.dark < .5 ? 1 : t.sat > .5 ? -1 : 0; // Finsternis und Metall: wenig Farbe
     const off = Math.abs((t.hue - HUES[k] + 540) % 360 - 180); return t.sat < .2 ? -1 : off < 22 ? 1 : off < 45 ? 0 : -1;
+  }
+  // Japanische Namen: ähnliche Zeichen zusammenlegen (ブ=フ=ワ, ン=シ, ュ=ユ), weil sie beim Lesen oft verwechselt werden
+  const LOOK = { ン: 'シ', ソ: 'シ', ツ: 'シ', ワ: 'フ', ク: 'フ', ウ: 'フ', ラ: 'フ', ヲ: 'フ', ヨ: 'ユ', ケ: 'テ', ァ: 'ア', ィ: 'イ', ゥ: 'フ', ェ: 'エ', ォ: 'オ', ャ: 'ヤ', ュ: 'ユ', ョ: 'ユ', ッ: 'シ', ヮ: 'フ', 一: 'ー', 力: 'カ', 二: 'ニ', 口: 'ロ', 八: 'ハ', 工: 'エ', 夕: 'タ', ト: 'ト' };
+  const kana = (t) => [...String(t ?? '').normalize('NFD').replace(/[\u3099\u309a\u309b\u309c]/g, '')].map((c) => (c >= 'ぁ' && c <= 'ゖ' ? String.fromCharCode(c.charCodeAt(0) + 96) : c)).map((c) => LOOK[c] ?? c).join('').replace(/[^\u30a1-\u30fc\u4e00-\u9fff]/g, '');
+  const pure = (t) => t.replace(/[\u4e00-\u9fff]/g, '');
+  const jpKey = (t) => { const k = kana(String(t ?? '').replace(/(ex|GX|EX|VMAX|VSTAR|V|LV\.X)$/, '')), p = pure(k); return p.length >= 3 ? p : k.length >= 3 ? k : ''; };
+  const knownJp = new Map();
+  function nameJp(text) {
+    if (/[a-zA-Z]{3}/.test(text)) return null; // lateinische Schrift
+    const k = kana(text).replace(/ー{2,}/g, 'ー'); if (k.replace(/ー/g, '').length < 3) return null;
+    if (knownJp.has(k)) return knownJp.get(k);
+    let best = null;
+    for (const t of new Set([pure(k), k])) if (t.length >= 3 && t.length <= 24) for (const n of jp.keys()) {
+      const L = n.length, max = L < 4 ? 0 : L === 4 ? 1 : Math.floor(L / 5); if (L - max > t.length || t.length > L + (L < 4 ? 2 : 4) || best && 2 * L <= best.value) continue;
+      let p = new Uint8Array(t.length + 1), low = 99;
+      for (let i = 1; i <= L; i++) { const r = new Uint8Array(t.length + 1); r[0] = i; for (let j = 1; j <= t.length; j++) r[j] = Math.min(p[j] + 1, r[j - 1] + 1, p[j - 1] + (n[i - 1] === t[j - 1] ? 0 : 1)); p = r; }
+      for (const v of p) low = Math.min(low, v);
+      const value = 2 * (L - 2 * low) - (L < 4 ? 2 : 0); if (low <= max && value > (best?.value ?? 2.5)) best = { name: n, value };
+    }
+    knownJp.set(k, best); return best;
   }
   const known = new Map();
   function nameIn(text) {
@@ -137,12 +175,15 @@ const Recog = (() => {
     for (const t of nums) for (const [n, w] of numbers(t)) votes[n] = (votes[n] ?? 0) + w;
     // Gelesene Namen zählen, der stärkste gewinnt
     const seen = {}; for (const t of log.names ??= []) { const n = nameIn(t); if (n) seen[n.name] = (seen[n.name] ?? 0) + n.value; }
-    const [name, weight] = Object.entries(seen).sort((a, b) => b[1] - a[1])[0] ?? [];
+    const best = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0] ?? [];
+    let [name, weight] = best(seen), side = 'w', table = names;
+    const seenJp = {}; for (const t of log.jp ??= []) { const n = nameJp(t); if (n) seenJp[n.name] = (seenJp[n.name] ?? 0) + n.value; }
+    const [nameA, weightA] = best(seenJp); if (nameA && weightA >= 5 && weightA > (weight ?? 0)) { name = nameA; weight = weightA; side = 'a'; table = jp; }
     const add = (e, v) => {
       if (found.has(e.key)) { found.get(e.key).votes = Math.max(found.get(e.key).votes, v); return; }
       const code = Math.max(0, ...codes.map((t) => codeScore(t, e.set.code))), kp = e.card[3];
       const life = hp.length && kp ? (hp.filter((h) => h === kp).length * 3 >= hp.length ? 1 : hp.some((h) => String(h).endsWith(kp) || String(kp).endsWith(h)) ? 0 : -1) : 0;
-      const same = name && e.set.kind === 'w' ? (names.get(name).some((x) => x.key === e.key) ? 1 : weight >= 6 ? -1 : 0) : 0;
+      const same = name && e.set.kind === side ? (table.get(name).some((x) => x.key === e.key) ? 1 : weight >= (side === 'a' ? 8 : 6) ? -1 : 0) : 0;
       if (name === 'basisenergie' && suits(e, log.tint) < 0) return;
       found.set(e.key, { ...e, votes: v, code, life: name === 'basisenergie' ? Math.max(0, suits(e, log.tint)) : life, same });
     };
@@ -150,7 +191,7 @@ const Recog = (() => {
       const [a, b] = n.split('/');
       for (const set of byTotal[+b] ?? []) {
         const list = db.cards[set.kind + set.id], no = [a, String(+a), String(+a).padStart(2, '0')].find((k) => list[k]);
-        if (no) add({ key: set.kind + set.id + '-' + no, set, no, card: list[no] }, v);
+        if (no) add({ key: set.kind + set.id + '-' + no, set, no, card: list[no], read: true }, v);
       }
     }
     // Promokarten: Kürzel und Nummer ohne Gesamtzahl
@@ -166,32 +207,37 @@ const Recog = (() => {
     const marks = {}; for (const t of log.promo) for (const n of letterNo(t)) marks[n] = (marks[n] ?? 0) + 1;
     for (const [n, v] of Object.entries(marks)) for (const e of lettered[n] ?? []) add(e, v);
     // Karten mit passendem Namen: Nummer darf unvollständig gelesen sein
-    if (name) for (const e of names.get(name)) {
+    if (name) for (const e of table.get(name)) {
       if (found.has(e.key)) continue;
       const no = e.no.replace(/^0+(?=\d)/, ''), full = no + '/' + e.set.total; let v = 0;
       for (const t of nums) {
-        if (e.set.total && t.length >= 3 && t.length <= 9) { const x = t.replace(/^0+(?=\d)/, ''); if (Math.abs(x.length - full.length) <= 1 && distance(x, full) <= 1 && full.length > 3) v += .5; else if (t.endsWith('/' + e.set.total)) v += .3; }
+        if (e.set.total && t.length >= 3 && t.length <= 9) { const x = t.replace(/^0+(?=\d)/, ''); if (Math.abs(x.length - full.length) <= 1 && distance(x, full) <= 1 && full.length > 3) v += .5; else if (t.endsWith('/' + e.set.total)) v += .3; else if (side === 'a' && /^\d{3}$/.test(e.no) && t.startsWith(e.no)) v += .4; }
       }
       for (const t of log.promo) if (/^\d{3}$/.test(e.no) && t.includes(e.no)) v += .7;
       add(e, Math.min(v, 2));
     }
-    const all = [...found.values()].map((e) => ({ ...e, score: Math.min(e.votes, 3) + 3 * e.code + 1.5 * e.life + 3 * e.same })).sort((x, y) => y.score - x.score);
+    const firm = [...found.values()].some((e) => e.read && e.votes >= 2); // eine Nummer ist sicher gelesen
+    const all = [...found.values()].map((e) => ({ ...e, score: Math.min(e.votes, 3) + 3 * e.code + 1.5 * e.life + 3 * e.same - (side === 'a' && e.same > 0 && !e.read && firm ? 2 : 0) })).sort((x, y) => y.score - x.score);
     const [x, y] = all;
     // Kurze Kürzel müssen exakt stimmen, sonst zählt der KP-Wert als zweiter Beweis
     const codeOk = x && x.set.code && x.code >= (x.set.code.length > 3 ? .75 : 1);
     const twin = y && y.same >= x.same && y.votes >= x.votes * .6 && y.life >= x.life; // gleiche Nummer, KP und Name passen auch: Kürzel muss entscheiden
-    const sure = !!x && (x.life >= 0 || x.same > 0 && x.votes >= 2) && x.same >= 0 && (x.same > 0 && x.votes >= .9 && !twin
+    const sure = !!x && (x.life >= 0 || x.same > 0 && x.votes >= 2) && x.same >= 0 && (x.same > 0 && x.votes >= .9 && !twin && (side === 'w' || x.read)
       || x.set.total === 0 && x.votes >= 1 && x.life > 0 && !twin
       || x.votes >= 1.2 && (twin ? (codeOk || x.set.code.length > 3 && x.code >= .6 && x.life > 0) && x.code - y.code >= .3 : x.life > 0 || codeOk));
     const top = Math.max(-9, ...all.map((f) => f.same)), fits = all.filter((f) => f === x || f.same >= Math.min(top, 1) || f.votes >= 1 && f.same >= 0);
     const list = fits.some((f) => f.life > 0) ? fits.filter((f) => f === x || f.life >= 0) : fits; // passt der KP-Wert bei einer Karte, die widersprechenden weglassen
-    return { sure, list: list.slice(0, 3), pool: list.slice(0, 90), name: weight >= 5 ? name : null };
+    // Karten mit genau der gelesenen Nummer, nach dem KP-Wert gefiltert: hier entscheidet sofort das Bild
+    const exact = x && x.votes >= 1.2 && x.same <= 0 ? list.filter((f) => f.votes >= x.votes * .6) : [];
+    const seenNo = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
+    return { sure, exact, codeOk: !!codeOk, no: seenNo?.[1] >= 1.2 ? seenNo[0] : null, list: list.slice(0, 3), pool: list.slice(0, 90), name: weight >= 5 ? name : null };
   }
 
-  const blank = () => ({ nums: [], codes: [], hp: [], names: [], promo: [] });
+  const blank = () => ({ nums: [], codes: [], hp: [], names: [], jp: [], promo: [] });
   async function read(card, { quick = false, log = blank(), old = false } = {}) {
+    ocr(card, HP[0], 2, 2, DIGITS); ocr(card, HP[0], 2, 2, DIGITS, { local: true });
     for (const [i, local] of [[0, false], [0, true], ...(old ? [[1, false]] : [])]) {
-      const t = (await ocr(crop(card, HP[i], 2, 2, { local }), DIGITS)).match(/[1-9]\d?0/g);
+      const t = (await ocr(card, HP[i], 2, 2, DIGITS, { local })).match(/[1-9]\d?0/g);
       log.hp.push(...(t ?? []).map(Number).filter((v) => v >= 30));
     }
     const left = [[NUM[0], 3, true], [NUM[1], 3, false], [NUM[2], 3, false], [NUM[0], 4, true], [NUM[1], 4, true], [NUM[0], 4, false]];
@@ -201,12 +247,13 @@ const Recog = (() => {
     let r = match(log), k = 0;
     for (const [i, [area, scale, local]] of steps.entries()) {
       if (r.sure) break;
-      log.nums.push(await ocr(crop(card, area, scale, scale, { local }), DIGITS));
+      const next = steps[i + 1]; if (next) { ocr(card, area, scale, scale, DIGITS, { local }); ocr(card, next[0], next[1], next[1], DIGITS, { local: next[2] }); }
+      log.nums.push(await ocr(card, area, scale, scale, DIGITS, { local }));
       r = match(log);
       // Kürzel erst lesen, wenn eine Nummer passt
       while (r.list[0]?.votes > .5 && !r.sure && k < reads.length && k <= i + 1) {
-        const [a, sx, l] = reads[k++];
-        log.codes.push(await ocr(crop(card, a, sx, 4, { local: l, invert: true }), TEXT));
+        const [a, sx, l] = reads[k++], two = reads[k]; ocr(card, a, sx, 4, TEXT, { local: l, invert: true }); if (two) ocr(card, two[0], two[1], 4, TEXT, { local: two[2], invert: true });
+        log.codes.push(await ocr(card, a, sx, 4, TEXT, { local: l, invert: true }));
         r = match(log);
       }
       if (i === 5 && r.list.length || i === 3 && r.name) break;
@@ -214,18 +261,25 @@ const Recog = (() => {
     return { ...r, log };
   }
   // Kamerabild mit Rand: mögliche Kartenlagen der Reihe nach probieren, bis Nummer oder Name lesbar ist
-  async function scan(src, frame, { log, turn = 0, all = false } = {}) {
+  async function scan(src, frame, { log, turn = 0, all = false, alive = () => true } = {}) {
     const w = Math.min(945, Math.max(630, Math.round(frame[1][0] - frame[0][0])));
     const found = Edges.find(src, 5, turn % 2 === 1).map((e) => e.q), tries = [...found.slice(0, 2), frame, ...found.slice(2)];
     const extra = [], quads = () => [...extra, ...tries, ...Edges.find(src, 5, turn % 2 === 0).map((e) => e.q)]; // für den Bildvergleich
     const pick = all ? tries : turn % 2 ? [tries[0], tries[3] ?? frame, tries[4] ?? frame] : tries.slice(0, 3);
     const real = (t) => [...numbers(t).keys()].some((n) => { const [a, b] = n.split('/'); return byTotal[+b] && +a <= +b * 1.9 + 5; });
     let first;
+    const drop = () => queue.splice(0).forEach((j) => j.no(new Error('überholt'))); drop();
     for (const [i, q] of pick.entries()) {
+      drop();
+      if (i && !alive()) return null; // inzwischen liegt eine andere Karte davor
       const card = Edges.flat(src, q, w); first ??= card;
       const got = []; let side = -1;
-      for (const [area, local, old] of [[NUM[0], true, 0], [NUM_OLD[0], false, 1], [NUM[1], false, 0], [NUM_OLD[1], true, 1]]) {
-        const t = await ocr(crop(card, area, old ? 4 : 3, old ? 4 : 3, { local }), DIGITS); got.push(t);
+      const spotJp = NAME_JP[(turn + i) % 3], askJp = () => ocr(card, spotJp, 1.5, 1.5, KANA, { local: turn % 2 === 1 });
+      const readJp = async () => { if (!japanese) return null; const t = await askJp(), n = nameJp(t); if (n) log.jp.push(t); return n; };
+      const spots = [[NUM[0], true, 0], [NUM_OLD[0], false, 1], [NUM[1], false, 0], [NUM_OLD[1], true, 1]], ask = ([area, local, old]) => ocr(card, area, old ? 4 : 3, old ? 4 : 3, DIGITS, { local });
+      for (const [j, spot] of spots.entries()) {
+        const [area, local, old] = spot; if (j % 2 === 0) { ask(spot); ask(spots[j + 1]); if (!j) ocr(card, HP[0], 2, 2, DIGITS); }
+        const t = await ocr(card, area, old ? 4 : 3, old ? 4 : 3, DIGITS, { local }); got.push(t);
         if (real(t)) { side = old; break; }
       }
       // "271/S-P" sieht für die Ziffernerkennung wie "271/5" aus
@@ -234,21 +288,24 @@ const Recog = (() => {
       // Moderne Nummer gefunden: Kürzel und KP reichen fast immer
       if (side === 0) {
         log.nums.push(...got);
-        const r = await read(card, { quick: !all, log });
+        let r = await read(card, { quick: !all, log });
+        if (r.list[0]?.set.kind === 'a' && await readJp()) r = { ...match(log), log }; // japanische Karte: der Name muss dazu passen
         if (r.sure) return { ...r, card, quads, w };
       }
-      const name = await ocr(crop(card, NAME[(turn + i) % 3], 2, 2, { local: turn % 4 === 3 }), ALPHA); let hit = nameIn(name); if (hit) log.names.push(name);
-      if (!hit && side < 0) { const t = await ocr(crop(card, ENERGY, 2, 2), ALPHA); if ((hit = nameIn(t))?.name === 'basisenergie') log.names.push(t); else hit = null; }
+      if (side < 0) { if (japanese) askJp(); ocr(card, NUM[(turn + i) % 2 * 2], 3, 3, GALLERY); ocr(card, PROMO[(turn + i) % 2], 4, 4, MARK, { local: turn % 2 === 0 }); }
+      const name = await ocr(card, NAME[(turn + i) % 3], 2, 2, ALPHA, { local: turn % 4 === 3 }); let hit = nameIn(name); if (hit) log.names.push(name);
+      if (!hit && side < 0) { const t = await ocr(card, ENERGY, 2, 2, ALPHA); if ((hit = nameIn(t))?.name === 'basisenergie') log.names.push(t); else hit = null; }
       if (hit?.name === 'basisenergie') { // Nummer steht dicht neben dem Kürzel, mehrfach lesen
         log.tint = tint(card);
-        for (const area of PROMO) for (const local of [false, true]) for (const invert of [false, true]) log.promo.push(await ocr(crop(card, area, 4, 4, { local, invert }), MARK));
+        for (const area of PROMO) for (const local of [false, true]) for (const invert of [false, true]) log.promo.push(await ocr(card, area, 4, 4, MARK, { local, invert }));
         return { ...match(log), log, card, quads, w };
       }
       if (side === 0) return { ...match(log), log, card, quads, w };
+      if (!hit && side < 0) hit = await readJp();
       if (side < 0) {
-        const g = await ocr(crop(card, NUM[(turn + i) % 2 * 2], 3, 3), GALLERY);
+        const g = await ocr(card, NUM[(turn + i) % 2 * 2], 3, 3, GALLERY);
         if (letterNo(g).length) { log.promo.push(g); side = 2; }
-        const t = await ocr(crop(card, PROMO[(turn + i) % 2], 4, 4, { local: turn % 2 === 0 }), MARK);
+        const t = await ocr(card, PROMO[(turn + i) % 2], 4, 4, MARK, { local: turn % 2 === 0 });
         if (/(MEP|SVP|MEE|SVE)[A-Z0]{0,3}?\d{3}|\d{3}[\/1I]?(SV|S|M)-?P/.test(t) || letterNo(t).length || hit && /\d{3}/.test(t)) { log.promo.push(t); side = 2; }
       }
       if (side < 0 && !hit) continue;
@@ -264,13 +321,14 @@ const Recog = (() => {
     const [a, b] = tries[0], wide = Math.hypot(b[0] - a[0], b[1] - a[1]), tall = wide * 88 / 63, [, , c, d] = tries[0];
     const slid = (y) => { const at = (p, r, v) => [p[0] + (r[0] - p[0]) * (v - p[1]) / (r[1] - p[1] || 1), v], dy = b[1] - a[1]; return [at(a, d, y), at(b, c, y + dy), at(b, c, y + dy + tall), at(a, d, y + tall)]; };
     if (!match(log).name) for (let k = 0; k < (all ? 10 : 3); k++) {
+      if (!alive()) return null;
       const y = src.height * (.02 + .024 * ((turn * 3 + k) % 10)); if (y + tall > src.height * 1.03) continue;
-      const q = slid(y), card = Edges.flat(src, q, w), t = await ocr(crop(card, NAME[0], 2, 2, { local: true }), ALPHA), hit = nameIn(t);
+      const q = slid(y), card = Edges.flat(src, q, w), t = await ocr(card, NAME[0], 2, 2, ALPHA, { local: true }), hit = nameIn(t);
       if (!hit || hit.value < 6) continue;
       log.names.push(t); extra.push(...[-.024, -.012, 0, .012, .024].map((o) => slid(y + o * src.height)));
       const near = extra.slice(-5); let r = match(log);
-      for (const n of near) { if (r.sure) break; const f = Edges.flat(src, n, w); log.promo.push(await ocr(crop(f, PROMO[0], 4, 4, { local: true }), MARK), await ocr(crop(f, PROMO[0], 4, 4, { invert: true }), MARK)); log.nums.push(await ocr(crop(f, NUM[0], 3, 3, { local: true }), DIGITS)); r = match(log); }
-      if (!log.hp.length) for (const n of near.slice(1, 4)) for (const h of (await ocr(crop(Edges.flat(src, n, w), HP[0], 2, 2), DIGITS)).match(/[1-9]\d?0/g) ?? []) if (+h >= 30) log.hp.push(+h);
+      for (const n of near) { if (r.sure) break; const f = Edges.flat(src, n, w); log.promo.push(await ocr(f, PROMO[0], 4, 4, MARK, { local: true }), await ocr(f, PROMO[0], 4, 4, MARK, { invert: true })); log.nums.push(await ocr(f, NUM[0], 3, 3, DIGITS, { local: true })); r = match(log); }
+      if (!log.hp.length) for (const n of near.slice(1, 4)) for (const h of (await ocr(Edges.flat(src, n, w), HP[0], 2, 2, DIGITS)).match(/[1-9]\d?0/g) ?? []) if (+h >= 30) log.hp.push(+h);
       return { ...match(log), log, card, quads, w };
     }
     return { ...match(log), log, card: first, quads, w };

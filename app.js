@@ -3,7 +3,8 @@ let track, running = false, busy = false, ready = false, log, frames, empty, ran
 let just = null, hold = 0, scanning = false, loading = null;
 
 const say = (title, hint = '', bad = false) => { $('title').textContent = title; $('hint').textContent = hint; $('frame').classList.toggle('bad', bad); };
-let fresh = () => { log = Recog.blank(); frames = 0; empty = 0; ranked = -1; };
+let ref = null, before = null, seen = null, shaky = 0, wrong = new Set(), missing = 0; // ref: Bild der Karte, um die es gerade geht
+let fresh = () => { log = Recog.blank(); frames = 0; empty = 0; ranked = -1; ref = null; wrong = new Set(); missing = 0; };
 
 // ---------- Kamera ----------
 async function camera() {
@@ -50,11 +51,31 @@ function grab() {
 async function step(final) {
   let view = grab(); if (!view) return;
   busy = true;
-  // Andere Karte: nichts von der vorigen übernehmen
-  if (!final && Pictures.changed(view.c)) { fresh(); hold = 0; if (just) just.moved = true; }
-  // Nach dem Einstecken warten, bis eine andere Karte kommt
-  if (!final && hold) { if (Date.now() - hold < 6000) { busy = false; return; } hold = 0; }
-  let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
+  const now = Pictures.inner(view.c), last = before; before = now;
+  if (!final) {
+    // Andere Karte: nichts von der vorigen übernehmen. Verglichen wird mit dem Bild vom Anfang, sonst fällt langsames Weiterschieben nicht auf.
+    if (ref && !Pictures.same(ref, now)) { fresh(); hold = 0; if (just) just.moved = true; say('Karte in den Rahmen halten', 'Kurz ruhig halten.'); }
+    // Nach dem Einstecken warten, bis eine andere Karte kommt
+    if (hold) { ref ??= now; if (Date.now() - hold < 6000) { busy = false; return; } hold = 0; }
+    // In der Bewegung ist nichts lesbar: kurz warten, bis das Bild ruhig ist
+    if (last && !Pictures.still(last, now) && ++shaky < 8) { busy = false; return; }
+    shaky = 0;
+  }
+  ref ??= now; seen = now;
+  const mine = ref, alive = () => { const v = grab(); return running && ref === mine && (!v || Pictures.same(mine, Pictures.inner(v.c))); };
+  let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final, alive: final ? undefined : alive }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
+  if (!r) { busy = false; return; }
+  // Nur Nummer und KP gelesen: Das Bild muss auch passen, sonst ist es eine andere Karte mit derselben Nummer
+  if (r.list[0]?.same <= 0 && (r.sure || r.exact.length)) {
+    const views = r.quads().slice(0, 6).map((q) => [q, Edges.flat(view.c, q, 126)]), open = (r.sure ? [r.list[0]] : r.exact).filter((e) => !wrong.has(e.key)).slice(0, 12);
+    let l = open.length ? await Pictures.rank(open, views.map((v) => v[1])).catch(() => []) : [];
+    for (const e of l) if (e.s !== null && e.s < OTHER) wrong.add(e.key);
+    l = l.filter((e) => !wrong.has(e.key)); const [x, y] = l, take = (e) => { r = { ...r, sure: true, list: [e, ...r.list.filter((o) => o.key !== e.key && !wrong.has(o.key))].slice(0, 3), card: e.s ? Edges.flat(view.c, views[e.view][0], r.w) : r.card }; };
+    if (r.sure) { if (!x) r.sure = false; }
+    else if (x?.s >= .46 && x.s - Math.max(0, y?.s ?? 0) >= .1) take(x);
+    else if (l.length === 1 && x.s === null && x.life > 0) take(x); // alle anderen mit dieser Nummer sind am Bild ausgeschieden
+    if (wrong.size) { r.list = r.list.filter((e) => !wrong.has(e.key)); r.pool = r.pool.filter((e) => !wrong.has(e.key)); }
+  }
   const card = r.card; busy = false; frames++;
   if (!final && !running) return;
   if (r.sure) { shot = card; running = false; navigator.vibrate?.(30); return result(r); }
@@ -79,11 +100,14 @@ async function step(final) {
     }
     if (!final) say('Karte in den Rahmen halten', 'Löst von selbst aus, sobald sie lesbar ist.');
   }
+  // Nummer mehrfach gelesen, aber keine passende Karte: Sie fehlt im Verzeichnis
+  if (r.no && !r.list.length && !r.name && (final || ++missing >= 2)) { shot = card; const no = r.no; fresh(); ref = seen; hold = Date.now(); return say('Karte fehlt im Verzeichnis', `Nummer ${no} kenne ich noch nicht. Such sie über den Namen.`, true); }
   if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, Spiegelung vermeiden oder die Karte suchen.', true); }
   if (frames >= 9 || !r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Näher ran, bis die Nummer unten scharf ist. Spiegelung vermeiden.', true); }
 }
+const OTHER = .22; // so wenig ähnlich ist nur eine andere Karte
 let round = 0;
-async function loop() { const mine = ++round; while (running && mine === round) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
+async function loop() { const mine = ++round; while (running && mine === round) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 60)); } }
 function resume() {
   turn++;
   for (const id of ['sheet', 'search']) $(id).hidden = true;
@@ -152,7 +176,7 @@ function added(c, wait) {
   wait?.then(() => { if (!$('toast').hidden && $('toast').textContent.includes(title(c.e)) && Store.card(c.id)) toast(paint(), acts, 9000); });
 }
 // Weiter scannen, aber dieselbe Karte nicht sofort noch einmal lesen
-function next() { hold = Date.now(); resume(); if (running) say('Fertig, nächste Karte', ''); }
+function next() { hold = Date.now(); const was = seen; resume(); ref = was; if (running) say('Fertig, nächste Karte', ''); }
 // Fertig: Haken auf der Karte, dann fliegt sie nach oben in den gewählten Binder
 let doneTimer;
 function celebrate(photo) {
