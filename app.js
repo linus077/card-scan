@@ -252,5 +252,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) runni
   const cam = camera();
   try { await Recog.init((t) => say('Scanner lädt', t + ' …')); } catch (e) { return say('Scanner konnte nicht laden', 'Prüf die Verbindung und lade die Seite neu.', true); }
   ready = true; $('shoot').disabled = false;
-  if (await cam) { if (!photo) resume(); else resume(); }
+  if (await cam || photo) resume(); else say('Kein Zugriff auf die Kamera', 'Erlaube die Kamera und lade die Seite neu, oder nimm unten rechts ein Foto.', true);
 })();
