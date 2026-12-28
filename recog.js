@@ -98,8 +98,9 @@ const Recog = (() => {
     // Kurze Kürzel müssen exakt stimmen, sonst zählt der KP-Wert als zweiter Beweis
     const codeOk = x && x.code >= (x.set.code.length > 3 ? .75 : 1);
     const twin = y && y.votes >= x.votes * .6 && y.life >= x.life; // gleiche Nummer, KP passen auch: Kürzel muss entscheiden
-    const sure = !!x && x.votes >= 1.2 && x.life >= 0 && (twin ? (codeOk || x.code >= .6 && x.life > 0) && x.code - y.code >= .3 : x.life > 0 || codeOk);
-    return { sure, list: found.slice(0, 3) };
+    const sure = !!x && x.votes >= 1.2 && x.life >= 0 && (twin ? (codeOk || x.set.code.length > 3 && x.code >= .6 && x.life > 0) && x.code - y.code >= .3 : x.life > 0 || codeOk);
+    const fits = found.some((f) => f.life > 0) ? found.filter((f) => f.life >= 0) : found; // passt der KP-Wert bei einer Karte, die widersprechenden weglassen
+    return { sure, list: fits.slice(0, 3) };
   }
 
   async function read(card, { quick = false, log = { nums: [], codes: [], hp: [] } } = {}) {
@@ -125,6 +126,22 @@ const Recog = (() => {
     }
     return { ...r, log };
   }
+  // Kamerabild mit Rand: mögliche Kartenlagen der Reihe nach probieren, bis eine Nummer lesbar ist
+  async function scan(src, frame, { log, turn = 0, all = false } = {}) {
+    const w = Math.min(945, Math.max(630, Math.round(frame[1][0] - frame[0][0])));
+    const found = Edges.find(src, 4).map((e) => e.q), tries = [...found.slice(0, 2), frame, ...found.slice(2)];
+    const pick = all ? tries : turn % 2 ? [tries[0], tries[3] ?? frame, tries[4] ?? frame] : tries.slice(0, 3);
+    let first;
+    for (const q of pick) {
+      const card = Edges.flat(src, q, w); first ??= card;
+      const got = [];
+      for (const [area, local] of [[NUM[0], true], [NUM[1], false], ...(all ? [[NUM[1], true], [NUM_OLD[0], false]] : [])]) {
+        const t = await ocr(crop(card, area, 3, 3, { local }), DIGITS); got.push(t);
+        if ([...numbers(t).keys()].some((n) => byTotal[+n.split('/')[1]])) { log.nums.push(...got); return { ...(await read(card, { quick: !all, log })), card }; }
+      }
+    }
+    return { ...match(log.nums, log.codes, log.hp), log, card: first };
+  }
   const search = (q) => {
     const t = q.trim().toLowerCase(), out = [];
     if (t.length < 2) return out;
@@ -134,5 +151,5 @@ const Recog = (() => {
     }
     return out;
   };
-  return { init, read, search };
+  return { init, read, scan, search };
 })();

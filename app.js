@@ -33,7 +33,8 @@ $('lamp').onclick = async () => {
   try { await track.applyConstraints({ advanced: [{ torch: on }] }); $('lamp').setAttribute('aria-pressed', on); } catch { $('lamp').hidden = true; }
 };
 
-// Genau den Bereich im Rahmen als Karte ausschneiden
+// Bereich im Rahmen samt etwas Rand holen, damit die Kartenkanten sichtbar sind
+const EDGE = .07;
 function grab() {
   const f = $('frame').getBoundingClientRect(), c = document.createElement('canvas');
   let src, x, y, k;
@@ -43,22 +44,26 @@ function grab() {
     if (!w) return null;
     k = Math.max(W / w, H / h); x = (f.left - (W - w * k) / 2) / k; y = (f.top - (H - h * k) / 2) / k;
   }
+  const w = f.width / k, h = f.height / k;
   // jeden Durchgang minimal versetzt lesen, damit sich ein Lesefehler nicht wiederholt
-  x += [0, .004, -.004, .003, -.003][frames % 5] * f.width / k; y += [0, -.003, .003, .004, -.004][frames % 5] * f.height / k;
-  c.width = Math.min(1260, Math.max(630, Math.round(f.width / k))); c.height = Math.round(c.width * 88 / 63);
-  c.getContext('2d').drawImage(src, x, y, f.width / k, f.height / k, 0, 0, c.width, c.height);
-  return c;
+  x += [0, .004, -.004, .003, -.003][frames % 5] * w; y += [0, -.003, .003, .004, -.004][frames % 5] * h;
+  const W = Math.min(1100, Math.max(630, Math.round(w))), H = Math.round(W * 88 / 63), mx = W * EDGE, my = H * EDGE;
+  c.width = Math.round(W + 2 * mx); c.height = Math.round(H + 2 * my);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#333'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(src, x - w * EDGE, y - h * EDGE, w * (1 + 2 * EDGE), h * (1 + 2 * EDGE), 0, 0, c.width, c.height);
+  return { c, frame: [[mx, my], [mx + W, my], [mx + W, my + H], [mx, my + H]] };
 }
 
 async function step(final) {
-  const card = grab(); if (!card) return;
+  const view = grab(); if (!view) return;
   busy = true;
-  let r; try { r = await Recog.read(card, { quick: !final && frames < 2, log }); } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
-  busy = false; frames++;
+  let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final }); if (final && !r.sure) { frames++; const again = grab(); r = await Recog.scan(again.c, again.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
+  const card = r.card; busy = false; frames++;
   if (!final && !running) return;
-  if (r.sure || (r.list.length && (final || frames >= (r.list[0].life < 0 || r.list[0].votes < 1.2 ? 9 : 5)))) { shot = card; running = false; navigator.vibrate?.(30); return result(r); }
+  if (r.sure || (r.list.length && (final || frames >= (r.list[0].life < 0 || r.list[0].votes < 1.2 ? 8 : 4)))) { shot = card; running = false; navigator.vibrate?.(30); return result(r); }
   if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, gerade halten, Spiegelung vermeiden. Oder suche die Karte.', true); }
-  if (!r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Karte genau in den Rahmen, die Nummer unten muss scharf sein.', true); }
+  if (!r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Etwas näher ran und Spiegelungen vermeiden. Die Nummer unten muss scharf sein.', true); }
 }
 async function loop() { while (running) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
 function resume() {
@@ -102,7 +107,13 @@ const cache = {};
 function details(e) {
   const id = e.set.id + '-' + e.no;
   return cache[e.key] ??= fetch(`https://api.tcgdex.net/v2/${e.set.kind === 'w' ? 'de' : 'ja'}/cards/${encodeURIComponent(id)}`)
-    .then((r) => (r.ok ? r.json() : r.status === 404 && e.set.kind === 'w' ? fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(id)}`).then((q) => (q.ok ? q.json() : null)) : null))
+    .then((r) => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject()))
+    .then(async (d) => {
+      // Fehlt das deutsche Bild oder die Karte, die englische Ausgabe nehmen
+      if (e.set.kind !== 'w' || d?.image) return d;
+      const q = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(id)}`).catch(() => null), en = q?.ok ? await q.json() : null;
+      return d ? { ...d, image: en?.image } : en;
+    })
     .catch(() => { delete cache[e.key]; return undefined; });
 }
 function prices(d) {
@@ -125,18 +136,19 @@ function links(e, d) {
 }
 const title = (e) => (e.set.kind === 'a' && e.card[4] ? e.card[4] : e.card[0]);
 const sub = (e) => `${e.set.code || e.set.id} ${e.no}/${String(e.set.total).padStart(3, '0')}`;
-const image = (d, size) => (d?.image ? `<img src="${esc(d.image)}/${size}.webp" alt="" onerror="this.remove()">` : 'Kein Bild<br>vorhanden');
+const image = (d, size) => (d?.image ? `<img src="${esc(d.image)}/${size}.webp" alt="" onerror="this.remove()">` : null);
+const text = (e) => `<span>${esc(e.no)}<br>${e.card[3] ? esc(e.card[3]) + ' KP' : 'ohne KP'}</span>`;
 
 // ---------- Ergebnis ----------
 function show(html) { $('sheet').innerHTML = html; $('sheet').hidden = false; $('sheet').scrollTop = 0; $('sheet').querySelector('[data-shot]')?.append(shot ?? ''); }
-function result(r) { return r.sure ? card(r.list[0], 'sofort', r) : choose(r); }
+function result(r) { return r.sure ? card(r.list[0], 'sofort', r) : r.list.length === 1 ? card(r.list[0], 'auswahl', r, 'Ist es diese?') : choose(r); }
 
 function choose(r) {
   show(`<div class="top"><h2>Welche ist es?</h2><button class="x" data-back aria-label="Weiter scannen">×</button></div>
     <div class="pair"><div class="pic" data-shot></div><p>${r.missed ? 'Vielleicht eine davon?' : 'Nicht ganz sicher.'}<br>Tippe auf die richtige Karte.</p></div>
     <div class="three">${r.list.map((e, i) => `<button data-i="${i}"><span class="pic" id="o${i}">…</span><b>${esc(title(e))}</b>${esc(sub(e))}</button>`).join('')}</div>
     <button class="btn wide" data-none>Keine davon</button>`);
-  r.list.forEach(async (e, i) => { const d = await details(e); if ($('o' + i)) $('o' + i).innerHTML = image(d, 'low'); });
+  r.list.forEach(async (e, i) => { const d = await details(e); if ($('o' + i)) $('o' + i).innerHTML = image(d, 'low') ?? text(e); });
   $('sheet').onclick = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.i) card(r.list[b.dataset.i], 'auswahl', r);
@@ -145,11 +157,13 @@ function choose(r) {
 }
 
 let pending = null;
-async function card(e, how, r) {
+async function card(e, how, r, head) {
   const k = e.set.kind;
   const draw = (d, loaded) => {
-    show(`<div class="top"><h2>${how === 'sofort' ? 'Erkannt' : 'Ausgewählt'}</h2><button class="x" data-back aria-label="Ohne Wertung weiter">×</button></div>
-      <div class="pair"><div><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div><div><div class="pic">${loaded ? image(d, 'high') : '…'}</div><p class="cap">Aus der Datenbank</p></div></div>
+    show(`<div class="top"><h2>${head ?? (how === 'sofort' ? 'Erkannt' : 'Ausgewählt')}</h2><button class="x" data-back aria-label="Ohne Wertung weiter">×</button></div>
+      ${!loaded || image(d, 'high') || !shot
+        ? `<div class="pair">${shot ? '<div><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>' : ''}<div><div class="pic">${loaded ? image(d, 'high') ?? text(e) : '…'}</div><p class="cap">Aus der Datenbank</p></div></div>`
+        : '<div class="solo"><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>'}
       <div class="name"><span><b>${esc(title(e))}</b><small>${esc(sub(e))} · ${esc(e.set.name)}</small></span></div>
       <div class="seg" role="group" aria-label="Sprache">${LANGS[k].map(([c, n]) => `<button data-lang="${c}" aria-label="${n}" aria-pressed="${lang[k] === c}">${c}</button>`).join('')}</div>
       <div class="price">${loaded ? prices(d) : '<p>Preis wird geladen …</p>'}</div>
