@@ -4,11 +4,11 @@ const eur = (n) => n.toLocaleString('de-AT', { minimumFractionDigits: 2, maximum
 const LANGS = { w: [['DE', 'Deutsch'], ['EN', 'Englisch']], a: [['JP', 'Japanisch'], ['CN', 'Chinesisch'], ['KR', 'Koreanisch']] };
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
-let track, running = false, busy = false, ready = false, log, frames, empty, shot, photo = null, view = { x: 0, y: 0, s: 1, base: 1 };
+let track, running = false, busy = false, ready = false, log, frames, empty, ranked, shot, photo = null, view = { x: 0, y: 0, s: 1, base: 1 };
 let tests = store.get('scan-test', []), lang = store.get('scan-lang', { w: 'DE', a: 'JP' });
 
 const say = (title, hint = '', bad = false) => { $('title').textContent = title; $('hint').textContent = hint; $('frame').classList.toggle('bad', bad); };
-const fresh = () => { log = Recog.blank(); frames = 0; empty = 0; };
+const fresh = () => { log = Recog.blank(); frames = 0; empty = 0; ranked = -1; };
 
 function tally() {
   const n = tests.length, ok = tests.filter((t) => t.r === 'sofort').length;
@@ -58,6 +58,7 @@ function grab() {
 async function step(final) {
   let view = grab(); if (!view) return;
   busy = true;
+  if (!final && Pictures.changed(view.c)) fresh(); // andere Karte: nichts von der vorigen übernehmen
   let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
   const card = r.card; busy = false; frames++;
   if (!final && !running) return;
@@ -65,14 +66,14 @@ async function step(final) {
   // Nicht eindeutig: Bilder der möglichen Karten mit dem Foto vergleichen
   if (r.pool?.length && (final || (r.name ? frames % 2 === 1 : frames >= 4))) {
     busy = true; say('Vergleiche die Bilder', '');
-    let list = [], quads = []; try { quads = r.quads(); list = await Pictures.rank(r.pool, quads.map((q) => Edges.flat(view.c, q, 126))); } catch {}
+    let list = [], quads = []; try { quads = r.quads(); ranked = (ranked + 1) % Math.max(1, Math.ceil(r.pool.length / 30)); r.pool = final ? r.pool : [...r.pool.slice(ranked * 30), ...r.pool.slice(0, ranked * 30)].slice(0, 30); list = await Pictures.rank(r.pool, quads.map((q) => Edges.flat(view.c, q, 126))); } catch {}
     busy = false; if (!final && !running) return;
     window.lastRank = list;
     const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
     const cut = (e) => Edges.flat(view.c, quads[e.view], r.w), blind = r.pool.filter((e) => list.find((l) => l.key === e.key)?.s == null);
     const stop = (out, img) => { shot = img ?? card; running = false; navigator.vibrate?.(30); return result({ ...r, ...out }); };
     if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
-    if (x?.s >= .4) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 3) }, cut(x)); }
+    if (x?.s >= .4 && (x.life >= 0 || x.s >= .55)) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 3) }, cut(x)); }
     // Passt kein Bild, bleiben beim Namen nur Karten ohne Datenbankbild. Ohne Namen sind die Vorschläge dann falsch.
     else {
       const left = r.name || blind.length === list.length ? blind : [];

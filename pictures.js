@@ -37,12 +37,12 @@ const Pictures = (() => {
 
   // Mögliche Karten nach Ähnlichkeit mit dem Foto ordnen. views: dasselbe Foto, verschieden zugeschnitten
   async function rank(entries, views) {
-    table ??= await (await fetch('data/alt.json?4')).json();
+    table ??= await (await fetch('data/alt.json?7')).json();
     const mine = views.map((v) => shifts(v)), seen = {};
     const get = (url) => (seen[url] ??= Promise.race([load(url), new Promise((r) => setTimeout(() => r(null), 4000))]));
     return (await Promise.all(entries.map(async (e) => {
       const path = `${e.set.serie}/${e.set.id}/${e.no}`;
-      const urls = e.set.kind === 'w' ? [['de/' + path, 'en/' + path]] : [['ja/' + path, 'zh-tw/' + path], ...(table[e.key] ?? []).filter((p) => p[0] !== '?').slice(0, 3).map((p) => (p[0] === '+' ? ['ja/' + p.slice(1)] : ['de/' + p, 'en/' + p]))];
+      const urls = e.set.kind === 'w' ? [['de/' + path, 'en/' + path, ...(table[e.key] ?? []).map((p) => 'ja/' + p.slice(1)), ...(table[e.key] ?? []).map((p) => 'zh-tw/' + p.slice(1))]] : [['ja/' + path, 'zh-tw/' + path], ...(table[e.key] ?? []).filter((p) => p[0] !== '?').slice(0, 3).map((p) => (p[0] === '+' ? ['ja/' + p.slice(1)] : ['de/' + p, 'en/' + p]))];
       let s = null, view = 0;
       for (const group of urls) {
         let hit; for (const u of group) if ((hit = await get(BASE + u))) break;
@@ -53,6 +53,14 @@ const Pictures = (() => {
       return { ...e, s, view };
     }))).sort((a, b) => (b.s ?? -1) - (a.s ?? -1));
   }
+  // Hat sich die Karte vor der Kamera geändert? Großzügig bei kleinen Bewegungen
+  let last = null;
+  function changed(view) {
+    const now = thumb(view), old = last;
+    last = { mid: now, all: [-.12, -.06, 0, .06, .12].flatMap((dx) => [-.08, -.04, 0, .04, .08].map((dy) => thumb(view, dx, dy))) };
+    return !!old && Math.max(...old.all.map((a) => dot(a, now))) < .3;
+  }
+
   async function find(e, photo) {
     const { kind, serie, id } = e.set, path = `${serie}/${id}/${e.no}`;
     // 1. dieselbe Karte in einer anderen Sprache
@@ -60,9 +68,9 @@ const Pictures = (() => {
     const cap = (l) => LANG[l] + ' Ausgabe';
     const hits = await Promise.all(same.map((s) => load(BASE + s.l + '/' + s.p)));
     const n = hits.findIndex(Boolean); if (n >= 0) return { url: hits[n].url, cap: cap(same[n].l) };
-    if (kind === 'w') return null;
-    // 2. dieselbe Zeichnung in einem westlichen Set
-    table ??= await (await fetch('data/alt.json?4')).json();
+    if (kind === 'w' && !photo) return null; // ohne Foto lässt sich die Zuordnung nicht prüfen
+    // 2. dieselbe Zeichnung in einem anderen Set
+    table ??= await (await fetch('data/alt.json?7')).json();
     // "+" = asiatisches Set, "?" = nur dieselben Werte, dann entscheidet der Bildvergleich
     const list = await Promise.all((table[e.key] ?? []).map(async (p) => {
       const mark = /^[+?]/.test(p) ? p[0] : '', file = mark ? p.slice(1) : p;
@@ -78,5 +86,5 @@ const Pictures = (() => {
     return e.card[3] || safe.length === 1 ? safe[0] ?? null : null;
   }
   const LIMIT = .4;
-  return { find, similar, load, rank };
+  return { find, similar, load, rank, changed };
 })();

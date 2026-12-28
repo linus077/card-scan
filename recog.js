@@ -8,7 +8,7 @@ const Recog = (() => {
   const HP = [[.72, .035, .17, .05], [.6, .055, .25, .055]];
   const NAME = [[.18, .035, .5, .05], [.12, .03, .6, .09], [.2, .03, .42, .06]];
   const PROMO = [[.05, .935, .3, .04], [.05, .925, .3, .035]];
-  let worker, db, byTotal, names, promos;
+  let worker, db, byTotal, names, promos, lettered;
 
   async function init(onStep) {
     onStep?.('Kartenverzeichnis laden');
@@ -19,10 +19,11 @@ const Recog = (() => {
       (byTotal[total] ??= []).push({ id, code, total, kind, name, web, serie });
     }
     // Namen (deutsch und englisch) zum Vergleichen, ohne Zusätze wie ex oder VMAX
-    names = new Map(); promos = {};
+    names = new Map(); promos = {}; lettered = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       const set = { id, code, total, kind, name, web, serie }, list = db.cards[kind + id];
       if (/^(MEP|SVP|S-P|SV-P|M-P)$/.test(code)) promos[code] = set;
+      if (kind === 'w') for (const [no, card] of Object.entries(list)) if (/^(TG|GG|RC|SV)\d+$/.test(no)) (lettered[no.replace(/([A-Z])0+/, '$1')] ??= []).push({ key: 'w' + id + '-' + no, set, no, card });
       if (kind === 'w') for (const [no, card] of Object.entries(list)) for (const t of new Set([card[0], card[4]])) {
         const n = short(t); if (n.length < 4) continue;
         if (!names.has(n)) names.set(n, []); names.get(n).push({ key: kind + id + '-' + no, set, no, card });
@@ -75,7 +76,7 @@ const Recog = (() => {
     return t.length > c.length + 3 ? best * .75 : best; // langer Text ist meist Rauschen
   }
 
-  const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-', MARK = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-', DIGITS = '0123456789/', TEXT = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const GALLERY = 'TGRCSV0123456789/', ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-', MARK = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-', DIGITS = '0123456789/', TEXT = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let mode = '';
   async function ocr(canvas, chars) {
     if (mode !== chars) { await worker.setParameters({ tessedit_char_whitelist: chars }); mode = chars; }
@@ -86,7 +87,7 @@ const Recog = (() => {
   // Welcher Kartenname steckt im gelesenen Text? Kleine Lesefehler sind erlaubt.
   const known = new Map();
   function nameIn(text) {
-    const t = letters(text); if (t.length < 4 || t.length > 34) return null;
+    const t = letters(text).replace(/(evolves|evolve|volves)f?r?o?m?.*$|(entwickelt|entsteht|ntsteht)(sich)?aus.*$/, ''); if (t.length < 4 || t.length > 34) return null;
     if (known.has(t)) return known.get(t);
     let best = null;
     for (const n of names.keys()) {
@@ -98,6 +99,10 @@ const Recog = (() => {
     }
     known.set(t, best); return best;
   }
+  const letterNo = (t) => {
+    // Das T geht beim Lesen oft verloren: "G054G30" ist TG05/TG30, bei Gesamtzahl 70 ist es GG
+    const g = t.replace(/[OQ]/g, '0').replace(/S/g, '5').match(/G(\d\d).{1,2}G([37]0)/), k = g && (g[2] === '30' ? 'TG' : 'GG') + +g[1]; if (k && lettered[k]) return [k];
+    const m = t.match(/(TG|GG|RC|SV)([0-9OISBZQ]{1,3})\/?(?=\1|T6|TC|7G|[A-Z0-9])/); if (!m) return []; const n = m[1] + m[2].replace(/[OQ]/g, '0').replace(/I/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/^0+/, ''); return lettered[n] ? [n] : []; };
   // Mögliche Nummern: sauber "012/034" oder der Schrägstrich als 7 bzw. 1 verlesen
   function numbers(text) {
     const out = new Map();
@@ -135,6 +140,9 @@ const Recog = (() => {
       const set = hit && promos[hit[0]], card = set && db.cards[set.kind + set.id][hit[1]];
       if (card) { const key = set.kind + set.id + '-' + hit[1]; add({ key, set, no: hit[1], card }, (found.get(key)?.votes ?? 0) + 1); }
     }
+    // Nummern mit Buchstaben, z. B. TG05/TG30 oder GG12/GG70
+    const marks = {}; for (const t of log.promo) for (const n of letterNo(t)) marks[n] = (marks[n] ?? 0) + 1;
+    for (const [n, v] of Object.entries(marks)) for (const e of lettered[n] ?? []) add(e, v);
     // Karten mit passendem Namen: Nummer darf unvollständig gelesen sein
     if (name) for (const e of names.get(name)) {
       if (found.has(e.key)) continue;
@@ -155,7 +163,7 @@ const Recog = (() => {
       || x.votes >= 1.2 && (twin ? (codeOk || x.set.code.length > 3 && x.code >= .6 && x.life > 0) && x.code - y.code >= .3 : x.life > 0 || codeOk));
     const top = Math.max(-9, ...all.map((f) => f.same)), fits = all.filter((f) => f === x || f.same >= Math.min(top, 1) || f.votes >= 1 && f.same >= 0);
     const list = fits.some((f) => f.life > 0) ? fits.filter((f) => f === x || f.life >= 0) : fits; // passt der KP-Wert bei einer Karte, die widersprechenden weglassen
-    return { sure, list: list.slice(0, 3), pool: list.slice(0, 30), name: weight >= 5 ? name : null };
+    return { sure, list: list.slice(0, 3), pool: list.slice(0, 90), name: weight >= 5 ? name : null };
   }
 
   const blank = () => ({ nums: [], codes: [], hp: [], names: [], promo: [] });
@@ -210,8 +218,10 @@ const Recog = (() => {
       const name = await ocr(crop(card, NAME[(turn + i) % 3], 2, 2, { local: turn % 4 === 3 }), ALPHA), hit = nameIn(name); if (hit) log.names.push(name);
       if (side === 0) return { ...match(log), log, card, quads, w };
       if (side < 0) {
+        const g = await ocr(crop(card, NUM[(turn + i) % 2 * 2], 3, 3), GALLERY);
+        if (letterNo(g).length) { log.promo.push(g); side = 2; }
         const t = await ocr(crop(card, PROMO[(turn + i) % 2], 4, 4, { local: turn % 2 === 0 }), MARK);
-        if (/(MEP|SVP)[A-Z]{0,3}\d{3}|\d{3}[\/1I]?(SV|S|M)-?P/.test(t) || hit && /\d{3}/.test(t)) { log.promo.push(t); side = 2; }
+        if (/(MEP|SVP)[A-Z]{0,3}\d{3}|\d{3}[\/1I]?(SV|S|M)-?P/.test(t) || letterNo(t).length || hit && /\d{3}/.test(t)) { log.promo.push(t); side = 2; }
       }
       if (side < 0 && !hit) continue;
       log.nums.push(...got);
