@@ -25,11 +25,33 @@ const Pictures = (() => {
     }
     return out;
   }
+  const shifts = (photo) => [-.025, 0, .025].flatMap((dx) => [-.02, 0, .02].map((dy) => thumb(photo, dx, dy)));
+  // Ganze Karte und Bildbereich (oben) je zur Hälfte: Karten desselben Pokémon haben oft denselben Aufbau
+  const dot = (a, b) => {
+    let s = 0, t = 0;
+    for (let k = 0; k < 3; k++) { let x = 0, y = 0, z = 0; for (let i = 0; i < a[k].length; i++) { const m = a[k][i] * b[k][i]; s += m; if (i >= 28 * 5 && i < 28 * 20) { x += m; y += a[k][i] ** 2; z += b[k][i] ** 2; } } t += x / Math.sqrt(y * z || 1); }
+    return (s + t) / 6;
+  };
   // 1 = gleiches Bild, 0 = nichts gemeinsam
-  function similar(photo, im) {
-    const b = thumb(im); let best = -1;
-    for (const dx of [-.025, 0, .025]) for (const dy of [-.02, 0, .02]) { const a = thumb(photo, dx, dy); let s = 0; for (let k = 0; k < 3; k++) for (let i = 0; i < a[k].length; i++) s += a[k][i] * b[k][i]; best = Math.max(best, s / 3); }
-    return best;
+  const similar = (photo, im) => { const b = thumb(im); return Math.max(...shifts(photo).map((a) => dot(a, b))); };
+
+  // Mögliche Karten nach Ähnlichkeit mit dem Foto ordnen. views: dasselbe Foto, verschieden zugeschnitten
+  async function rank(entries, views) {
+    table ??= await (await fetch('data/alt.json?4')).json();
+    const mine = views.map((v) => shifts(v)), seen = {};
+    const get = (url) => (seen[url] ??= Promise.race([load(url), new Promise((r) => setTimeout(() => r(null), 4000))]));
+    return (await Promise.all(entries.map(async (e) => {
+      const path = `${e.set.serie}/${e.set.id}/${e.no}`;
+      const urls = e.set.kind === 'w' ? [['de/' + path, 'en/' + path]] : [['ja/' + path, 'zh-tw/' + path], ...(table[e.key] ?? []).filter((p) => p[0] !== '?').slice(0, 3).map((p) => (p[0] === '+' ? ['ja/' + p.slice(1)] : ['de/' + p, 'en/' + p]))];
+      let s = null, view = 0;
+      for (const group of urls) {
+        let hit; for (const u of group) if ((hit = await get(BASE + u))) break;
+        if (!hit?.cors) continue;
+        const b = (hit.t ??= thumb(hit.im));
+        mine.forEach((set, i) => { for (const a of set) { const v = dot(a, b); if (s === null || v > s) { s = v; view = i; } } });
+      }
+      return { ...e, s, view };
+    }))).sort((a, b) => (b.s ?? -1) - (a.s ?? -1));
   }
   async function find(e, photo) {
     const { kind, serie, id } = e.set, path = `${serie}/${id}/${e.no}`;
@@ -56,5 +78,5 @@ const Pictures = (() => {
     return e.card[3] || safe.length === 1 ? safe[0] ?? null : null;
   }
   const LIMIT = .4;
-  return { find, similar, load };
+  return { find, similar, load, rank };
 })();

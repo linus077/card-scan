@@ -8,7 +8,7 @@ let track, running = false, busy = false, ready = false, log, frames, empty, sho
 let tests = store.get('scan-test', []), lang = store.get('scan-lang', { w: 'DE', a: 'JP' });
 
 const say = (title, hint = '', bad = false) => { $('title').textContent = title; $('hint').textContent = hint; $('frame').classList.toggle('bad', bad); };
-const fresh = () => { log = { nums: [], codes: [], hp: [] }; frames = 0; empty = 0; };
+const fresh = () => { log = Recog.blank(); frames = 0; empty = 0; };
 
 function tally() {
   const n = tests.length, ok = tests.filter((t) => t.r === 'sofort').length;
@@ -56,14 +56,33 @@ function grab() {
 }
 
 async function step(final) {
-  const view = grab(); if (!view) return;
+  let view = grab(); if (!view) return;
   busy = true;
-  let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final }); if (final && !r.sure) { frames++; const again = grab(); r = await Recog.scan(again.c, again.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
+  let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
   const card = r.card; busy = false; frames++;
   if (!final && !running) return;
-  if (r.sure || (r.list.length && (final || frames >= (r.list[0].life < 0 || r.list[0].votes < 1.2 ? 8 : 4)))) { shot = card; running = false; navigator.vibrate?.(30); return result(r); }
+  if (r.sure) { shot = card; running = false; navigator.vibrate?.(30); return result(r); }
+  // Nicht eindeutig: Bilder der möglichen Karten mit dem Foto vergleichen
+  if (r.pool?.length && (final || (r.name ? frames % 2 === 1 : frames >= 4))) {
+    busy = true; say('Vergleiche die Bilder', '');
+    let list = [], quads = []; try { quads = r.quads(); list = await Pictures.rank(r.pool, quads.map((q) => Edges.flat(view.c, q, 126))); } catch {}
+    busy = false; if (!final && !running) return;
+    window.lastRank = list;
+    const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
+    const cut = (e) => Edges.flat(view.c, quads[e.view], r.w), blind = r.pool.filter((e) => list.find((l) => l.key === e.key)?.s == null);
+    const stop = (out, img) => { shot = img ?? card; running = false; navigator.vibrate?.(30); return result({ ...r, ...out }); };
+    if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
+    if (x?.s >= .4) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 3) }, cut(x)); }
+    // Passt kein Bild, bleiben beim Namen nur Karten ohne Datenbankbild. Ohne Namen sind die Vorschläge dann falsch.
+    else {
+      const left = r.name || blind.length === list.length ? blind : [];
+      if (left.length && (final || frames >= (r.name ? 4 : 6))) return stop({ list: left.slice(0, 3) });
+      if (final && r.name) return stop({ list: list.slice(0, 3) });
+    }
+    if (!final) say('Karte in den Rahmen halten', 'Löst von selbst aus, sobald sie lesbar ist.');
+  }
   if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, gerade halten, Spiegelung vermeiden. Oder suche die Karte.', true); }
-  if (!r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Etwas näher ran und Spiegelungen vermeiden. Die Nummer unten muss scharf sein.', true); }
+  if (frames >= 9 || !r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Etwas näher ran und Spiegelungen vermeiden. Die Nummer unten muss scharf sein.', true); }
 }
 async function loop() { while (running) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
 function resume() {
@@ -131,7 +150,7 @@ function links(e, d) {
   return `<a href="${cm}" target="_blank" rel="noopener">Cardmarket</a>` + (west ? `<a href="https://www.tcgdex.net/database/${esc(e.set.web)}/${encodeURIComponent(e.no)}-${encodeURIComponent(slug(e.card[4] || e.card[0]))}" target="_blank" rel="noopener">TCGdex</a>` : '');
 }
 const title = (e) => (e.set.kind === 'a' && e.card[4] ? e.card[4] : e.card[0]);
-const sub = (e) => `${e.set.code || e.set.id} ${e.no}/${String(e.set.total).padStart(3, '0')}`;
+const sub = (e) => `${e.set.code || e.set.id} ${e.no}` + (e.set.total ? '/' + String(e.set.total).padStart(3, '0') : '');
 const image = (d, size) => (d?.image ? `<img src="${esc(d.image)}/${size}.webp" alt="" onerror="this.remove()">` : null);
 const text = (e) => `<span>${esc(e.no)}<br>${e.card[3] ? esc(e.card[3]) + ' KP' : 'ohne KP'}</span>`;
 
@@ -195,7 +214,7 @@ async function card(e, how, r, head) {
   if (pic === undefined) { pic = await picture(e, d, 'high', mine); again(); }
 }
 function note(e, how, r) {
-  tests.push({ k: e.key, n: title(e), s: sub(e), l: lang[e.set.kind], r: how, read: r?.log ? [...new Set(r.log.nums)].slice(0, 6).join(' ') + ' | ' + [...new Set(r.log.codes)].slice(0, 4).join(' ') : '', t: Date.now() });
+  tests.push({ k: e.key, n: title(e), s: sub(e), l: lang[e.set.kind], r: how, read: r?.log ? [...new Set(r.log.names)].slice(0, 2).join(' ') + ' | ' + [...new Set(r.log.nums)].slice(0, 6).join(' ') + ' | ' + [...new Set(r.log.codes)].slice(0, 4).join(' ') : '', t: Date.now() });
   store.set('scan-test', tests); tally();
 }
 

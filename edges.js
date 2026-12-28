@@ -1,7 +1,7 @@
 // Findet die Kartenkanten im Kamerabild und zieht die Karte gerade.
 const Edges = (() => {
   const N = 34;
-  function find(src, count = 3) {
+  function find(src, count = 3, strong = false) {
     const W = 220, H = Math.round(W * src.height / src.width), c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, W, H);
     const d = g.getImageData(0, 0, W, H).data, at = (x, y, k) => d[(y * W + x) * 4 + k];
@@ -24,7 +24,7 @@ const Edges = (() => {
         for (let i = 0; i < N; i++) {
           const t = .14 + .72 * i / (N - 1), a = Math.round(t * (len - 1)), e = Math.round(p + (q - p) * t), pos = far ? span - 1 - e : e;
           const k = vertical ? a * W + pos : pos * W + a;
-          s += Math.min(1, Math.max(0, m[k] - other[k] * .5) / 26);
+          const v = Math.max(0, m[k] - other[k] * .5); s += strong ? .75 * Math.min(1, v / 26) + .25 * Math.min(1, v / 90) : Math.min(1, v / 26);
         }
         out.push([s / N, p, q]);
       }

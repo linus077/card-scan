@@ -1,4 +1,0 @@
-<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Bilder</title><body style="margin:0"><div id="g" style="display:grid;grid-template-columns:repeat(10,126px);gap:4px"></div><script>
-(async()=>{const db=await(await fetch('data/cards.json')).json(),n=decodeURIComponent(location.hash.slice(1)),out=[];
-for(const s of db.sets)if(s[3]=='w')for(const [no,c] of Object.entries(db.cards['w'+s[0]]))if(String(c[0]).replace(/[^a-zA-Z]/g,'').toLowerCase().includes(n)){for(const l of ['de','en']){const u='https://assets.tcgdex.net/'+l+'/'+s[7]+'/'+s[0]+'/'+no+'/low.webp';const im=new Image();im.src=u;const ok=await im.decode().then(()=>1,()=>0);if(ok){im.style='width:126px;height:176px';g.append(im);out.push('w'+s[0]+'-'+no);break}}if(out.length>=50)break}
-document.title='KEYS '+out.join(',');const d=document.createElement('p');d.textContent='FERTIG '+out.join(',');d.style='position:absolute;top:900px';document.body.append(d)})()</script>
