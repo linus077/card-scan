@@ -1,7 +1,7 @@
 // Fehlt das Kartenbild, dasselbe Bild aus einer anderen Sprache suchen.
 const Pictures = (() => {
   const BASE = 'https://assets.tcgdex.net/';
-  const LANG = { 'zh-tw': 'Chinesische', th: 'Thailändische', id: 'Indonesische', ko: 'Koreanische', 'zh-cn': 'Chinesische', de: 'Deutsche', en: 'Englische', fr: 'Französische', es: 'Spanische', it: 'Italienische', pt: 'Portugiesische' };
+  const LANG = { ja: 'Japanische', 'zh-tw': 'Chinesische', th: 'Thailändische', id: 'Indonesische', ko: 'Koreanische', 'zh-cn': 'Chinesische', de: 'Deutsche', en: 'Englische', fr: 'Französische', es: 'Spanische', it: 'Italienische', pt: 'Portugiesische' };
   let table;
   // Erst mit Freigabe zum Vergleichen laden, sonst nur zum Anzeigen
   const load = (url, cors = true) => new Promise((ok) => {
@@ -40,15 +40,20 @@ const Pictures = (() => {
     const n = hits.findIndex(Boolean); if (n >= 0) return { url: hits[n].url, cap: cap(same[n].l) };
     if (kind === 'w') return null;
     // 2. dieselbe Zeichnung in einem westlichen Set
-    table ??= await (await fetch('data/alt.json?3')).json();
-    const list = (await Promise.all((table[e.key] ?? []).map(async (p) => (await load(BASE + 'de/' + p)) ?? load(BASE + 'en/' + p)))).filter(Boolean);
-    const cards = list.map((c) => ({ ...c, cap: cap(c.url.slice(BASE.length, BASE.length + 2)) }));
+    table ??= await (await fetch('data/alt.json?4')).json();
+    // "+" = asiatisches Set, "?" = nur dieselben Werte, dann entscheidet der Bildvergleich
+    const list = await Promise.all((table[e.key] ?? []).map(async (p) => {
+      const mark = /^[+?]/.test(p) ? p[0] : '', file = mark ? p.slice(1) : p;
+      for (const l of mark === '+' ? ['ja', 'zh-tw'] : ['de', 'en']) { const hit = await load(BASE + l + '/' + file); if (hit) return { ...hit, mark, cap: cap(l) }; }
+    }));
+    const cards = list.filter(Boolean);
     if (photo) {
-      const scored = cards.filter((c) => c.cors).map((c) => ({ ...c, s: similar(photo, c.im) })).sort((a, b) => b.s - a.s);
+      const scored = cards.filter((c) => c.cors).map((c) => ({ ...c, s: similar(photo, c.im) - (c.mark === '?' ? .1 : 0) })).sort((a, b) => b.s - a.s);
       if (scored.length) return scored[0].s >= LIMIT ? scored[0] : null;
     }
     // Ohne Vergleich nur, wenn die Zuordnung eindeutig genug ist: Pokémon oder ein einziger Treffer
-    return e.card[3] || cards.length === 1 ? cards[0] ?? null : null;
+    const safe = cards.filter((c) => c.mark !== '?');
+    return e.card[3] || safe.length === 1 ? safe[0] ?? null : null;
   }
   const LIMIT = .4;
   return { find, similar, load };
