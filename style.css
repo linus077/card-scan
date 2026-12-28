@@ -184,17 +184,17 @@ label.btn:focus-within { outline: 3px solid var(--ice); }
 
 /* Karte fertig gescannt */
 #done { position: absolute; z-index: 5; pointer-events: none; }
-#done .fly { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 3px #9df2b4, 0 14px 34px rgba(0, 0, 0, .45); animation: fly 1.2s both; }
+#done .fly { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 3px var(--ice), 0 14px 34px rgba(0, 0, 0, .45); animation: fly 1.2s both; }
 #done .fly:empty { display: none; }
 #done canvas { width: 100%; height: 100%; display: block; }
 #done svg { position: absolute; left: 50%; top: 50%; width: 104px; height: 104px; margin: -52px; animation: pop 1.2s both; }
-#done circle { fill: #9df2b4; }
+#done circle { fill: var(--ice); }
 #done path { fill: none; stroke: #062029; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 64; animation: tick .28s .1s both ease-out; }
 .pick.got { animation: got .45s .88s ease-out; }
 @keyframes tick { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
 @keyframes pop { 0% { transform: scale(.4); opacity: 0; } 14% { transform: scale(1.1); opacity: 1; } 22%, 50% { transform: scale(1); opacity: 1; } 64%, 100% { transform: scale(.8); opacity: 0; } }
 @keyframes fly { 0% { transform: scale(1); } 12% { transform: scale(1.03); } 22%, 50% { transform: scale(1); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .8, .5); } 78%, 100% { transform: translate(var(--dx), var(--dy)) scale(.1); opacity: 0; } }
-@keyframes got { 40% { transform: scale(1.06); background: #9df2b4; color: #062029; } }
+@keyframes got { 40% { transform: scale(1.06); background: var(--ice); color: #062029; } }
 @media (prefers-reduced-motion: reduce) { #done .fly, #done svg { animation: calm 1.2s both; } #done path, .pick.got { animation: none; } }
 @keyframes calm { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 
