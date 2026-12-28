@@ -67,6 +67,7 @@ async function step(final) {
 }
 async function loop() { while (running) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
 function resume() {
+  turn++;
   for (const id of ['sheet', 'search', 'log']) $(id).hidden = true;
   fresh();
   if (photo) return say('Foto in den Rahmen schieben', 'Mit dem Finger verschieben, dann auf den Auslöser.');
@@ -108,12 +109,7 @@ function details(e) {
   const id = e.set.id + '-' + e.no;
   return cache[e.key] ??= fetch(`https://api.tcgdex.net/v2/${e.set.kind === 'w' ? 'de' : 'ja'}/cards/${encodeURIComponent(id)}`)
     .then((r) => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject()))
-    .then(async (d) => {
-      // Fehlt das deutsche Bild oder die Karte, die englische Ausgabe nehmen
-      if (e.set.kind !== 'w' || d?.image) return d;
-      const q = await fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(id)}`).catch(() => null), en = q?.ok ? await q.json() : null;
-      return d ? { ...d, image: en?.image } : en;
-    })
+    .then((d) => d ?? (e.set.kind === 'w' ? fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(id)}`).then((q) => (q.ok ? q.json() : null)) : null))
     .catch(() => { delete cache[e.key]; return undefined; });
 }
 function prices(d) {
@@ -139,16 +135,29 @@ const sub = (e) => `${e.set.code || e.set.id} ${e.no}/${String(e.set.total).padS
 const image = (d, size) => (d?.image ? `<img src="${esc(d.image)}/${size}.webp" alt="" onerror="this.remove()">` : null);
 const text = (e) => `<span>${esc(e.no)}<br>${e.card[3] ? esc(e.card[3]) + ' KP' : 'ohne KP'}</span>`;
 
+// ---------- Bild aus einer anderen Sprache ----------
+const found = {};
+function other(e, photo) {
+  const id = e.key + (photo ? '+' : '');
+  return found[id] ??= Pictures.find(e, photo).catch(() => { delete found[id]; return null; });
+}
+async function picture(e, d, size, photo) {
+  if (d?.image) return { html: image(d, size), cap: 'Aus der Datenbank' };
+  const o = await other(e, photo);
+  return o ? { html: `<img src="${esc(o.url)}/${size}.webp" alt="">`, cap: o.cap } : null;
+}
+
 // ---------- Ergebnis ----------
 function show(html) { $('sheet').innerHTML = html; $('sheet').hidden = false; $('sheet').scrollTop = 0; $('sheet').querySelector('[data-shot]')?.append(shot ?? ''); }
 function result(r) { return r.sure ? card(r.list[0], 'sofort', r) : r.list.length === 1 ? card(r.list[0], 'auswahl', r, 'Ist es diese?') : choose(r); }
 
 function choose(r) {
+  turn++;
   show(`<div class="top"><h2>Welche ist es?</h2><button class="x" data-back aria-label="Weiter scannen">×</button></div>
     <div class="pair"><div class="pic" data-shot></div><p>${r.missed ? 'Vielleicht eine davon?' : 'Nicht ganz sicher.'}<br>Tippe auf die richtige Karte.</p></div>
     <div class="three">${r.list.map((e, i) => `<button data-i="${i}"><span class="pic" id="o${i}">…</span><b>${esc(title(e))}</b>${esc(sub(e))}</button>`).join('')}</div>
     <button class="btn wide" data-none>Keine davon</button>`);
-  r.list.forEach(async (e, i) => { const d = await details(e); if ($('o' + i)) $('o' + i).innerHTML = image(d, 'low') ?? text(e); });
+  r.list.forEach(async (e, i) => { const p = await picture(e, await details(e), 'low'); if ($('o' + i)) $('o' + i).innerHTML = p?.html ?? text(e); });
   $('sheet').onclick = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.i) card(r.list[b.dataset.i], 'auswahl', r);
@@ -156,13 +165,13 @@ function choose(r) {
   };
 }
 
-let pending = null;
+let pending = null, turn = 0;
 async function card(e, how, r, head) {
-  const k = e.set.kind;
+  const k = e.set.kind, view_ = ++turn;
   const draw = (d, loaded) => {
     show(`<div class="top"><h2>${head ?? (how === 'sofort' ? 'Erkannt' : 'Ausgewählt')}</h2><button class="x" data-back aria-label="Ohne Wertung weiter">×</button></div>
-      ${!loaded || image(d, 'high') || !shot
-        ? `<div class="pair">${shot ? '<div><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>' : ''}<div><div class="pic">${loaded ? image(d, 'high') ?? text(e) : '…'}</div><p class="cap">Aus der Datenbank</p></div></div>`
+      ${pic !== null || !shot
+        ? `<div class="pair">${shot ? '<div><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>' : ''}<div><div class="pic">${pic ? pic.html : pic === null ? text(e) : '…'}</div><p class="cap">${pic ? pic.cap : pic === null ? 'Kein Bild vorhanden' : 'Vergleichsbild'}</p></div></div>`
         : '<div class="solo"><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>'}
       <div class="name"><span><b>${esc(title(e))}</b><small>${esc(sub(e))} · ${esc(e.set.name)}</small></span></div>
       <div class="seg" role="group" aria-label="Sprache">${LANGS[k].map(([c, n]) => `<button data-lang="${c}" aria-label="${n}" aria-pressed="${lang[k] === c}">${c}</button>`).join('')}</div>
@@ -171,7 +180,7 @@ async function card(e, how, r, head) {
       <div class="links">${links(e, d)}</div>
       <div class="acts"><button class="btn" data-wrong>Falsch</button><button class="btn main" data-right>Richtig, weiter</button></div>`);
   };
-  let d, loaded = false; draw();
+  let d, pic, loaded = false; const mine = shot; draw();
   $('sheet').onclick = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.lang) { lang[k] = b.dataset.lang; store.set('scan-lang', lang); const y = $('sheet').scrollTop; draw(d, loaded); $('sheet').scrollTop = y; }
@@ -179,8 +188,11 @@ async function card(e, how, r, head) {
     else if ('wrong' in b.dataset) { const rest = r?.list.filter((x) => x.key !== e.key) ?? []; if (how === 'sofort' && rest.length) choose({ ...r, list: rest, missed: e.key }); else { pending = r ?? { list: [] }; openSearch(); } }
     else if ('back' in b.dataset) resume();
   };
+  const again = () => { if (!$('sheet').hidden && view_ === turn) { const y = $('sheet').scrollTop; draw(d, loaded); $('sheet').scrollTop = y; } };
   d = await details(e); loaded = true;
-  if (!$('sheet').hidden && $('sheet').querySelector('[data-right]') && $('sheet').querySelector('small')?.textContent.startsWith(sub(e))) { const y = $('sheet').scrollTop; draw(d, true); $('sheet').scrollTop = y; }
+  if (d?.image) pic = await picture(e, d, 'high');
+  again();
+  if (pic === undefined) { pic = await picture(e, d, 'high', mine); again(); }
 }
 function note(e, how, r) {
   tests.push({ k: e.key, n: title(e), s: sub(e), l: lang[e.set.kind], r: how, read: r?.log ? [...new Set(r.log.nums)].slice(0, 6).join(' ') + ' | ' + [...new Set(r.log.codes)].slice(0, 4).join(' ') : '', t: Date.now() });
@@ -188,7 +200,7 @@ function note(e, how, r) {
 }
 
 // ---------- Suche ----------
-function openSearch() { running = false; $('sheet').hidden = true; $('search').hidden = false; $('q').value = ''; $('hits').innerHTML = ''; $('q').focus(); }
+function openSearch() { turn++; running = false; $('sheet').hidden = true; $('search').hidden = false; $('q').value = ''; $('hits').innerHTML = ''; $('q').focus(); }
 $('find').onclick = () => { if (ready) { pending = null; shot = null; openSearch(); } };
 let hits = [];
 $('q').oninput = () => { hits = Recog.search($('q').value); $('hits').innerHTML = hits.map((e, i) => `<button class="row" data-i="${i}"><span>${esc(title(e))}<small>${esc(e.set.name)}</small></span><span>${esc(sub(e))}</span></button>`).join('') || ($('q').value.trim().length > 1 ? '<p class="note">Keine Karte gefunden.</p>' : ''); };

@@ -12,9 +12,9 @@ const Recog = (() => {
     onStep?.('Kartenverzeichnis laden');
     db = await (await fetch('data/cards.json')).json();
     byTotal = {};
-    for (const [id, code, total, kind, name, , web] of db.sets) {
+    for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       if (!Object.keys(db.cards[kind + id]).length) continue;
-      (byTotal[total] ??= []).push({ id, code, total, kind, name, web });
+      (byTotal[total] ??= []).push({ id, code, total, kind, name, web, serie });
     }
     onStep?.('Texterkennung laden');
     const abs = (p) => new URL(p, document.baseURI).href;
@@ -145,8 +145,8 @@ const Recog = (() => {
   const search = (q) => {
     const t = q.trim().toLowerCase(), out = [];
     if (t.length < 2) return out;
-    for (const [id, code, total, kind, name, , web] of db.sets) for (const [no, card] of Object.entries(db.cards[kind + id])) {
-      if ((card[0] + ' ' + (card[4] ?? '') + ' ' + code + ' ' + no + '/' + total).toLowerCase().includes(t)) out.push({ key: kind + id + '-' + no, set: { id, code, total, kind, name, web }, no, card });
+    for (const [id, code, total, kind, name, , web, serie] of db.sets) for (const [no, card] of Object.entries(db.cards[kind + id])) {
+      if ((card[0] + ' ' + (card[4] ?? '') + ' ' + code + ' ' + no + '/' + total).toLowerCase().includes(t)) out.push({ key: kind + id + '-' + no, set: { id, code, total, kind, name, web, serie }, no, card });
       if (out.length >= 60) return out;
     }
     return out;

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Prüfung</title><body style="font:14px sans-serif;display:flex;flex-wrap:wrap;gap:8px"><script src="pictures.js?3"></script><script>
+(async()=>{const db=await(await fetch('data/cards.json')).json();
+for(const k of ['aS8b-195','aS8b-023','aS8b-070','aS8b-205','aM2a-210','aM2a-209','aM2a-008','aSV11B-014','aSV8a-039','aS6a-052','aS4a-177','aS12a-154','aS12a-164','aSV4M-014','aS12a-077']){
+const [a,no]=[k.slice(1,k.lastIndexOf('-')),k.slice(k.lastIndexOf('-')+1)],s=db.sets.find(x=>x[0]==a&&x[3]=='a'),card=db.cards['a'+a]?.[no];const d=document.createElement('div');d.style.width='150px';document.body.append(d);
+if(!card){d.textContent=k+' fehlt';continue}
+let r;try{r=await Pictures.find({key:k,no,card,set:{kind:'a',id:a,serie:s[7]}})}catch(e){r={cap:'Fehler '+e.message}}
+const c=r?.url?await Pictures.load(r.url):null;d.innerHTML='<b>'+k+'</b><br>'+(r?r.cap+'<br>'+(r.url||'').slice(27)+'<br>vergleichbar: '+!!c?.cors:'nichts')+(r?.url?'<br><img width=140 src="'+r.url+'/low.webp">':'')}
+document.body.append('FERTIG')})()</script>
