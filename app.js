@@ -1,25 +1,17 @@
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
-const eur = (n) => n.toLocaleString('de-AT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
-const LANGS = { w: [['DE', 'Deutsch'], ['EN', 'Englisch']], a: [['JP', 'Japanisch'], ['CN', 'Chinesisch'], ['KR', 'Koreanisch']] };
-const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-
+// Scanner und Start der App
 let track, running = false, busy = false, ready = false, log, frames, empty, ranked, shot, photo = null, view = { x: 0, y: 0, s: 1, base: 1 };
-let tests = store.get('scan-test', []), lang = store.get('scan-lang', { w: 'DE', a: 'JP' });
+let just = null, hold = 0, scanning = false, loading = null;
 
 const say = (title, hint = '', bad = false) => { $('title').textContent = title; $('hint').textContent = hint; $('frame').classList.toggle('bad', bad); };
-const fresh = () => { log = Recog.blank(); frames = 0; empty = 0; ranked = -1; };
-
-function tally() {
-  const n = tests.length, ok = tests.filter((t) => t.r === 'sofort').length;
-  $('tally').textContent = n ? `${ok} von ${n} sofort richtig` : 'Noch keine Karte';
-}
+let fresh = () => { log = Recog.blank(); frames = 0; empty = 0; ranked = -1; };
 
 // ---------- Kamera ----------
 async function camera() {
+  if (track?.readyState === 'live') { track.enabled = true; await $('video').play().catch(() => {}); return true; }
   if (!navigator.mediaDevices?.getUserMedia) return say('Kamera nicht verfügbar', 'Nimm unten rechts ein Foto.', true);
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } });
+    if (!scanning) { stream.getTracks().forEach((t) => t.stop()); return; }
     track = stream.getVideoTracks()[0];
     $('video').srcObject = stream; await $('video').play();
     $('lamp').hidden = !track.getCapabilities?.().torch;
@@ -58,7 +50,10 @@ function grab() {
 async function step(final) {
   let view = grab(); if (!view) return;
   busy = true;
-  if (!final && Pictures.changed(view.c)) fresh(); // andere Karte: nichts von der vorigen übernehmen
+  // Andere Karte: nichts von der vorigen übernehmen
+  if (!final && Pictures.changed(view.c)) { fresh(); hold = 0; if (just) just.moved = true; }
+  // Nach dem Einstecken warten, bis eine andere Karte kommt
+  if (!final && hold) { if (Date.now() - hold < 6000) { busy = false; return; } hold = 0; }
   let r; try { r = await Recog.scan(view.c, view.frame, { log, turn: frames, all: final }); if (final && !r.sure) { frames++; view = grab(); r = await Recog.scan(view.c, view.frame, { log, turn: 1, all: true }); } } catch (e) { busy = false; return say('Das hat nicht geklappt', 'Versuch es noch einmal.', true); }
   const card = r.card; busy = false; frames++;
   if (!final && !running) return;
@@ -68,8 +63,7 @@ async function step(final) {
     busy = true; say('Vergleiche die Bilder', '');
     let list = [], quads = []; try { quads = r.quads(); ranked = (ranked + 1) % Math.max(1, Math.ceil(r.pool.length / 30)); r.pool = final ? r.pool : [...r.pool.slice(ranked * 30), ...r.pool.slice(0, ranked * 30)].slice(0, 30); list = await Pictures.rank(r.pool, quads.map((q) => Edges.flat(view.c, q, 126))); } catch {}
     busy = false; if (!final && !running) return;
-    window.lastRank = list;
-    const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
+        const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
     const cut = (e) => Edges.flat(view.c, quads[e.view], r.w), blind = r.pool.filter((e) => list.find((l) => l.key === e.key)?.s == null);
     const stop = (out, img) => { shot = img ?? card; running = false; navigator.vibrate?.(30); return result({ ...r, ...out }); };
     if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
@@ -88,11 +82,12 @@ async function step(final) {
 async function loop() { while (running) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
 function resume() {
   turn++;
-  for (const id of ['sheet', 'search', 'log']) $(id).hidden = true;
+  for (const id of ['sheet', 'search']) $(id).hidden = true;
+  if (!scanning || !ready) return;
   fresh();
   if (photo) return say('Foto in den Rahmen schieben', 'Mit dem Finger verschieben, dann auf den Auslöser.');
-  if (!track) return;
-  say('Karte in den Rahmen halten', 'Löst von selbst aus, sobald die Nummer lesbar ist.');
+  if (track?.readyState !== 'live') return;
+  say('Karte in den Rahmen halten', 'Löst von selbst aus, sobald sie lesbar ist.');
   if (!running) { running = true; loop(); }
 }
 $('shoot').onclick = async () => {
@@ -101,7 +96,7 @@ $('shoot').onclick = async () => {
   while (busy) await new Promise((r) => setTimeout(r, 50));
   if (photo) fresh();
   await step(true);
-  if ($('sheet').hidden && !photo && track) { await new Promise((r) => setTimeout(r, 2500)); if ($('sheet').hidden && $('search').hidden && $('log').hidden && !running) resume(); }
+  if ($('sheet').hidden && !photo && track) { await new Promise((r) => setTimeout(r, 2500)); if ($('sheet').hidden && $('search').hidden && !running) resume(); }
 };
 
 // ---------- Foto ----------
@@ -123,135 +118,136 @@ $('stage').onpointermove = (e) => { if (drag) { view.x = e.clientX - drag[0]; vi
 $('stage').onpointerup = $('stage').onpointercancel = () => { drag = null; };
 function live() { photo = null; $('photo').hidden = true; $('video').hidden = false; $('zoomer').hidden = true; if (track) $('lamp').hidden = !track.getCapabilities?.().torch; }
 
-// ---------- Preise ----------
-const cache = {};
-function details(e) {
-  const id = e.set.id + '-' + e.no;
-  return cache[e.key] ??= fetch(`https://api.tcgdex.net/v2/${e.set.kind === 'w' ? 'de' : 'ja'}/cards/${encodeURIComponent(id)}`)
-    .then((r) => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject()))
-    .then((d) => d ?? (e.set.kind === 'w' ? fetch(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(id)}`).then((q) => (q.ok ? q.json() : null)) : null))
-    .catch(() => { delete cache[e.key]; return undefined; });
-}
-function prices(d) {
-  if (d === undefined) return '<p>Preis gerade nicht abrufbar. Prüf die Verbindung.</p>';
-  const p = d?.pricing?.cardmarket; if (!p) return '<p>Für diese Karte gibt es keinen Preis.</p>';
-  const line = (h, label) => {
-    const v = (k) => p[k + h] || 0, low = v('low'), week = v('avg7'), month = v('avg30'), mid = week || month || v('avg');
-    if (!low && !mid) return '';
-    return `<div><span class="kind">${label}</span><span>Ab<strong>${low ? eur(low) : '–'}</strong></span><span>${week ? 'Schnitt 7 Tage' : month ? 'Schnitt 30 Tage' : 'Schnitt'}<strong>${mid ? eur(mid) : '–'}</strong></span></div>`;
-  };
-  const v = d.variants ?? {}, two = p['low-holo'] || p['avg7-holo'];
-  return (line('', !v.normal && v.holo ? 'Holo' : 'Normal') + (two ? line('-holo', v.reverse ? 'Reverse' : 'Holo') : '')) || '<p>Für diese Karte gibt es keinen Preis.</p>';
-}
-const slug = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[&.,!?:()]/g, '').trim().replace(/\s+/g, '-');
-function links(e, d) {
-  const id = d?.pricing?.cardmarket?.idProduct || e.card[1], n = { DE: 3, EN: 1, JP: 7 }[lang[e.set.kind]];
-  const cm = id ? `https://www.cardmarket.com/de/Pokemon/Products?idProduct=${id}${n ? '&language=' + n : ''}` : `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${encodeURIComponent(e.card[0])}`;
-  const west = e.set.kind === 'w' && e.set.web;
-  return `<a href="${cm}" target="_blank" rel="noopener">Cardmarket</a>` + (west ? `<a href="https://www.tcgdex.net/database/${esc(e.set.web)}/${encodeURIComponent(e.no)}-${encodeURIComponent(slug(e.card[4] || e.card[0]))}" target="_blank" rel="noopener">TCGdex</a>` : '');
-}
-const title = (e) => (e.set.kind === 'a' && e.card[4] ? e.card[4] : e.card[0]);
-const sub = (e) => `${e.set.code || e.set.id} ${e.no}` + (e.set.total ? '/' + String(e.set.total).padStart(3, '0') : '');
-const image = (d, size) => (d?.image ? `<img src="${esc(d.image)}/${size}.webp" alt="" onerror="this.remove()">` : null);
-const text = (e) => `<span>${esc(e.no)}<br>${e.card[3] ? esc(e.card[3]) + ' KP' : 'ohne KP'}</span>`;
+// ---------- Einstecken ----------
+$('target').onchange = async () => {
+  const v = $('target').value;
+  if (v === '+') { const b = await newBinder(); if (b) Store.set.target = b.id; } else Store.set.target = v;
+  Store.save(); targets();
+};
+function targets() { $('target').innerHTML = binders(Store.set.target, [['-', 'Nur Preis ansehen']]); }
 
-// ---------- Bild aus einer anderen Sprache ----------
-const found = {};
-function other(e, photo) {
-  const id = e.key + (photo ? '+' : '');
-  return found[id] ??= Pictures.find(e, photo).catch(() => { delete found[id]; return null; });
+const small = (c) => { const k = document.createElement('canvas'); k.width = 480; k.height = Math.round(480 * 88 / 63); k.getContext('2d').drawImage(c, 0, 0, k.width, k.height); return k.toDataURL('image/jpeg', .82); };
+const entry = (e) => ({ key: e.key, no: e.no, set: e.set, card: e.card });
+// Karte speichern. Preis und Bild kommen nach, das eigene Foto bleibt nur, wenn es kein anderes Bild gibt.
+async function insert(e, { binder, lang, variant, photo, pic }) {
+  const c = Store.addCard({ key: e.key, e: entry(e), binder, lang, variant: variant ?? Store.data.prices[e.key]?.lines[0]?.v ?? 'normal', pic: pic?.url ?? '' });
+  if (!pic && photo) await Store.photo.put(c.id, small(photo)).catch(() => {});
+  const d = await details(e);
+  if (!variant && d) c.variant = lines(d)[0]?.v ?? c.variant;
+  if (!c.pic) { const p = d === undefined ? null : await picture(e, d, photo); if (p) { c.pic = p.url; Store.photo.del(c.id); } }
+  Store.save(); View.redraw(); return c;
 }
-async function picture(e, d, size, photo) {
-  if (d?.image) return { html: image(d, size), cap: 'Aus der Datenbank' };
-  const o = await other(e, photo);
-  return o ? { html: `<img src="${esc(o.url)}/${size}.webp" alt="">`, cap: o.cap } : null;
+function note(e, how, r) {
+  Store.data.log.push({ n: title(e), s: sub(e), l: Store.set.lang[e.set.kind], r: how, read: r?.log ? [[...new Set(r.log.names)].slice(0, 2), [...new Set(r.log.nums)].slice(0, 6), [...new Set(r.log.codes)].slice(0, 4)].map((x) => x.join(' ')).join(' | ') : '' });
+  Store.data.log = Store.data.log.slice(-300); Store.save();
+}
+function added(c, wait) {
+  const paint = () => { const w = worth(c); return `<p><b>${esc(title(c.e))}</b><span>${c.lang} · ${VARIANTS[c.variant]}${w != null ? ' · ' + eur(w) : ''}</span><span>In „${esc(Store.binder(c.binder)?.name)}“</span></p>`; };
+  const acts = [['Ändern', () => { running = false; View.detail(c, next); }], ['Rückgängig', () => { Store.remove(c); Store.photo.del(c.id); just = null; }]];
+  const t = turn; toast(paint(), acts, 12000);
+  wait?.then(() => { if (!$('toast').hidden && $('toast').textContent.includes(title(c.e)) && Store.card(c.id)) toast(paint(), acts, 9000); });
+}
+// Weiter scannen, aber dieselbe Karte nicht sofort noch einmal lesen
+function next() { resume(); hold = Date.now(); if (running) say('Nächste Karte in den Rahmen halten', ''); }
+function quick(e, r) {
+  if (just?.key === e.key) {
+    if (just.moved) toast(`<p><b>${esc(title(e))}</b><span>Ist schon eingesteckt.</span></p>`, [['Noch eine einstecken', () => { just = null; quick(e, r); }]], 6000);
+    if (just) { just.moved = false; return next(); }
+  }
+  just = { key: e.key, moved: false }; const n = Store.data.cards.length;
+  const wait = insert(e, { binder: Store.set.target, lang: Store.set.lang[e.set.kind], photo: shot });
+  added(Store.data.cards[n], wait); note(e, 'sofort', r); say('Eingesteckt', 'Halte die nächste Karte in den Rahmen.'); $('frame').classList.add('good');
+  setTimeout(() => $('frame').classList.remove('good'), 900); next();
 }
 
 // ---------- Ergebnis ----------
+let pending = null, turn = 0;
 function show(html) { $('sheet').innerHTML = html; $('sheet').hidden = false; $('sheet').scrollTop = 0; $('sheet').querySelector('[data-shot]')?.append(shot ?? ''); }
-function result(r) { return r.sure ? card(r.list[0], 'sofort', r) : r.list.length === 1 ? card(r.list[0], 'auswahl', r, 'Ist es diese?') : choose(r); }
-
+function result(r) {
+  if (r.sure && Store.set.quick && Store.binder(Store.set.target) && !photo) return quick(r.list[0], r);
+  if (r.sure && !photo && just?.key === r.list[0].key && !just.moved) return next();
+  $('toast').hidden = true;
+  return r.sure ? card(r.list[0], 'sofort', r) : r.list.length === 1 ? card(r.list[0], 'auswahl', r, 'Ist es diese?') : choose(r);
+}
 function choose(r) {
   turn++;
-  show(`<div class="top"><h2>Welche ist es?</h2><button class="x" data-back aria-label="Weiter scannen">×</button></div>
+  show(`<div class="top"><h2>Welche ist es?</h2><button class="x" data-back aria-label="Weiter scannen">${icon('x')}</button></div>
     <div class="pair"><div class="pic" data-shot></div><p>${r.missed ? 'Vielleicht eine davon?' : 'Nicht ganz sicher.'}<br>Tippe auf die richtige Karte.</p></div>
-    <div class="three">${r.list.map((e, i) => `<button data-i="${i}"><span class="pic" id="o${i}">…</span><b>${esc(title(e))}</b>${esc(sub(e))}</button>`).join('')}</div>
+    <div class="three">${r.list.map((e, i) => `<button data-i="${i}"><span class="pic" id="o${i}">${text(e)}</span><b>${esc(title(e))}</b>${esc(sub(e))}</button>`).join('')}</div>
     <button class="btn wide" data-none>Keine davon</button>`);
-  r.list.forEach(async (e, i) => { const p = await picture(e, await details(e), 'low'); if ($('o' + i)) $('o' + i).innerHTML = p?.html ?? text(e); });
+  r.list.forEach(async (e, i) => { const p = await picture(e, await details(e)); if (p && $('o' + i)) $('o' + i).innerHTML = text(e) + img(p.url, 'low'); });
   $('sheet').onclick = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.i) card(r.list[b.dataset.i], 'auswahl', r);
-    else if ('none' in b.dataset) { pending = r; openSearch(); } else if ('back' in b.dataset) resume();
+    else if ('none' in b.dataset) { pending = r; openSearch(); } else if ('back' in b.dataset) next();
   };
+  $('sheet').onchange = null;
 }
-
-let pending = null, turn = 0;
 async function card(e, how, r, head) {
-  const k = e.set.kind, view_ = ++turn;
-  const draw = (d, loaded) => {
-    show(`<div class="top"><h2>${head ?? (how === 'sofort' ? 'Erkannt' : 'Ausgewählt')}</h2><button class="x" data-back aria-label="Ohne Wertung weiter">×</button></div>
+  const k = e.set.kind, now = ++turn, mine = shot, set = Store.set;
+  let d, pic, loaded = false, lang = set.lang[k], variant = null, into = Store.binder(set.target) ? set.target : Store.data.binders[0].id;
+  const draw = () => {
+    const own = loaded ? lines(d) : Store.data.prices[e.key]?.lines ?? []; if (!own.some((l) => l.v === variant)) variant = own[0]?.v ?? null;
+    show(`<div class="top"><h2>${head ?? (how === 'sofort' ? 'Erkannt' : how === 'nachgeschlagen' ? 'Karte' : 'Ausgewählt')}</h2><button class="x" data-back aria-label="Nicht einstecken, weiter scannen">${icon('x')}</button></div>
       ${pic !== null || !shot
-        ? `<div class="pair">${shot ? '<div><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>' : ''}<div><div class="pic">${pic ? pic.html : pic === null ? text(e) : '…'}</div><p class="cap">${pic ? pic.cap : pic === null ? 'Kein Bild vorhanden' : 'Vergleichsbild'}</p></div></div>`
+        ? `<div class="pair">${shot ? '<div><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>' : ''}<div><div class="pic">${text(e)}${pic ? img(pic.url, 'high') : ''}</div><p class="cap">${pic ? pic.cap : pic === null ? 'Kein Bild vorhanden' : 'Vergleichsbild'}</p></div></div>`
         : '<div class="solo"><div class="pic" data-shot></div><p class="cap">Dein Bild</p></div>'}
       <div class="name"><span><b>${esc(title(e))}</b><small>${esc(sub(e))} · ${esc(e.set.name)}</small></span></div>
-      <div class="seg" role="group" aria-label="Sprache">${LANGS[k].map(([c, n]) => `<button data-lang="${c}" aria-label="${n}" aria-pressed="${lang[k] === c}">${c}</button>`).join('')}</div>
-      <div class="price">${loaded ? prices(d) : '<p>Preis wird geladen …</p>'}</div>
-      <p class="note">${k === 'a' && lang.a !== 'JP' ? 'Der Preis gilt für die japanische Ausgabe. ' : ''}Richtwert von Cardmarket, über alle Zustände.</p>
-      <div class="links">${links(e, d)}</div>
-      <div class="acts"><button class="btn" data-wrong>Falsch</button><button class="btn main" data-right>Richtig, weiter</button></div>`);
+      <div class="seg" role="group" aria-label="Sprache">${LANGS[k].map(([c, n]) => `<button data-lang="${c}" aria-label="${n}" aria-pressed="${lang === c}">${c}</button>`).join('')}</div>
+      <div class="price" role="group" aria-label="Variante und Preis">${own.length ? own.map((l) => `<button data-v="${l.v}" aria-pressed="${l.v === variant}"><span class="kind">${VARIANTS[l.v]}</span><span>Ab<strong>${l.low ? eur(l.low) : '–'}</strong></span><span>${l.cap}<strong>${l.mid ? eur(l.mid) : '–'}</strong></span></button>`).join('') : `<p>${!loaded ? 'Preis wird geladen …' : d === undefined ? 'Preis gerade nicht abrufbar. Prüf die Verbindung.' : 'Für diese Karte gibt es keinen Preis.'}</p>`}</div>
+      <p class="note">${k === 'a' && lang !== 'JP' ? 'Der Preis gilt für die japanische Ausgabe. ' : ''}Richtwert von Cardmarket, über alle Zustände.</p>
+      <div class="links">${links(e, lang, d)}</div>
+      <div class="dock"><label>In Binder<select data-into>${binders(into)}</select></label><button class="btn main" data-put>Einstecken</button></div>
+      ${r ? '<button class="btn wide" data-wrong>Falsche Karte</button>' : ''}`);
   };
-  let d, pic, loaded = false; const mine = shot; draw();
+  const again = () => { if (!$('sheet').hidden && now === turn) { const y = $('sheet').scrollTop; draw(); $('sheet').scrollTop = y; } };
+  draw();
+  $('sheet').onchange = async (ev) => { if (!('into' in ev.target.dataset)) return; const v = ev.target.value; into = v === '+' ? (await newBinder())?.id ?? into : v; again(); };
   $('sheet').onclick = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
-    if (b.dataset.lang) { lang[k] = b.dataset.lang; store.set('scan-lang', lang); const y = $('sheet').scrollTop; draw(d, loaded); $('sheet').scrollTop = y; }
-    else if ('right' in b.dataset) { note(e, how, r); resume(); }
-    else if ('wrong' in b.dataset) { const rest = r?.list.filter((x) => x.key !== e.key) ?? []; if (how === 'sofort' && rest.length) choose({ ...r, list: rest, missed: e.key }); else { pending = r ?? { list: [] }; openSearch(); } }
-    else if ('back' in b.dataset) resume();
+    if (b.dataset.lang) { lang = set.lang[k] = b.dataset.lang; Store.save(); again(); }
+    else if (b.dataset.v) { variant = b.dataset.v; again(); }
+    else if ('put' in b.dataset) { const n = Store.data.cards.length, wait = insert(e, { binder: into, lang, variant, photo: mine, pic }); just = { key: e.key, moved: false }; added(Store.data.cards[n], wait); note(e, how, r); next(); }
+    else if ('wrong' in b.dataset) { const rest = r?.list.filter((x) => x.key !== e.key) ?? []; if (how === 'sofort' && rest.length) choose({ ...r, list: rest, missed: e.key }); else { pending = r; openSearch(); } }
+    else if ('back' in b.dataset) { if (how === 'sofort') note(e, how, r); just = { key: e.key, moved: false }; next(); }
   };
-  const again = () => { if (!$('sheet').hidden && view_ === turn) { const y = $('sheet').scrollTop; draw(d, loaded); $('sheet').scrollTop = y; } };
-  d = await details(e); loaded = true;
-  if (d?.image) pic = await picture(e, d, 'high');
-  again();
-  if (pic === undefined) { pic = await picture(e, d, 'high', mine); again(); }
-}
-function note(e, how, r) {
-  tests.push({ k: e.key, n: title(e), s: sub(e), l: lang[e.set.kind], r: how, read: r?.log ? [...new Set(r.log.names)].slice(0, 2).join(' ') + ' | ' + [...new Set(r.log.nums)].slice(0, 6).join(' ') + ' | ' + [...new Set(r.log.codes)].slice(0, 4).join(' ') : '', t: Date.now() });
-  store.set('scan-test', tests); tally();
+  d = await details(e); loaded = true; if (d?.image) pic = await picture(e, d); again();
+  if (pic === undefined) { pic = await picture(e, d, mine); again(); }
 }
 
 // ---------- Suche ----------
-function openSearch() { turn++; running = false; $('sheet').hidden = true; $('search').hidden = false; $('q').value = ''; $('hits').innerHTML = ''; $('q').focus(); }
-$('find').onclick = () => { if (ready) { pending = null; shot = null; openSearch(); } };
+function openSearch() { turn++; running = false; $('sheet').hidden = true; $('toast').hidden = true; $('search').hidden = false; $('q').value = ''; $('hits').innerHTML = ''; $('q').focus(); }
+$('find').onclick = () => { if (ready) { if (photo) live(); pending = null; shot = null; openSearch(); } };
 let hits = [];
 $('q').oninput = () => { hits = Recog.search($('q').value); $('hits').innerHTML = hits.map((e, i) => `<button class="row" data-i="${i}"><span>${esc(title(e))}<small>${esc(e.set.name)}</small></span><span>${esc(sub(e))}</span></button>`).join('') || ($('q').value.trim().length > 1 ? '<p class="note">Keine Karte gefunden.</p>' : ''); };
 $('hits').onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; const e = hits[b.dataset.i]; $('search').hidden = true; card(e, pending ? 'gesucht' : 'nachgeschlagen', pending); };
 $('search').querySelector('[data-close]').onclick = resume;
 
-// ---------- Auswertung ----------
-$('tally').onclick = () => { running = false; board(); };
-function board() {
-  const real = tests.filter((t) => t.r !== 'nachgeschlagen'), n = real.length, a = real.filter((t) => t.r === 'sofort').length, b = a + real.filter((t) => t.r === 'auswahl').length;
-  const word = { sofort: 'sofort richtig', auswahl: 'unter den Vorschlägen', gesucht: 'nicht erkannt', nachgeschlagen: 'nachgeschlagen' };
-  $('log').innerHTML = `<div class="top"><h2>${n} Karten getestet</h2><button class="x" data-close aria-label="Schließen">×</button></div>
-    <div class="big"><div>Sofort richtig<strong>${n ? Math.round(a / n * 100) + ' %' : '–'}</strong>Ziel: 90 %</div><div>Unter den Vorschlägen<strong>${n ? Math.round(b / n * 100) + ' %' : '–'}</strong>Ziel: 98 %</div></div>
-    ${n ? '<button class="btn main wide" data-copy>Ergebnis kopieren</button>' : '<p>Scanne Karten und tippe auf „Richtig, weiter“ oder „Falsch“. Hier siehst du dann die Trefferquote.</p>'}
-    <div style="margin-top:14px">${tests.map((t, i) => `<div class="row"><span>${esc(t.n)}<small>${esc(t.s)} · ${esc(t.l)} · ${word[t.r]}</small></span><button data-del="${i}" aria-label="${esc(t.n)} entfernen">Entfernen</button></div>`).reverse().join('')}</div>`;
-  $('log').hidden = false;
+// ---------- Scanner öffnen und schließen ----------
+async function openScan() {
+  scanning = true; View.show('scan'); targets(); just = null; if (photo) live();
+  const cam = camera();
+  if (!ready) {
+    say('Scanner lädt', 'Beim ersten Mal dauert es etwas.');
+    try { await (loading ??= Recog.init((t) => { if (scanning) say('Scanner lädt', t + ' …'); })); } catch { loading = null; return say('Scanner konnte nicht laden', 'Prüf die Verbindung und öffne den Scanner noch einmal.', true); }
+    ready = true; $('shoot').disabled = false;
+  }
+  if (!await cam && scanning && !photo) return say('Kein Zugriff auf die Kamera', 'Erlaube die Kamera und öffne den Scanner noch einmal, oder nimm unten rechts ein Foto.', true);
+  if (scanning) resume();
 }
-$('log').onclick = async (ev) => {
-  const b = ev.target.closest('button'); if (!b) return;
-  if ('close' in b.dataset) return resume();
-  if (b.dataset.del) { tests.splice(+b.dataset.del, 1); store.set('scan-test', tests); tally(); return board(); }
-  if ('copy' in b.dataset) { const text = tests.map((t) => [t.r, t.n, t.s, t.l, t.read].join('\t')).join('\n'); try { await navigator.clipboard.writeText(text); b.textContent = 'Kopiert'; } catch { b.textContent = 'Kopieren nicht möglich'; } }
-};
-
-document.addEventListener('visibilitychange', () => { if (document.hidden) running = false; else if (ready && [...document.querySelectorAll('.over')].every((o) => o.hidden)) { $('video').play?.().catch(() => {}); resume(); } });
+let sleep;
+function closeScan() {
+  scanning = running = false; turn++; for (const id of ['sheet', 'search', 'toast']) $(id).hidden = true;
+  if (track) { track.enabled = false; clearTimeout(sleep); sleep = setTimeout(() => { if (!scanning) { track.stop(); track = null; } }, 60000); }
+  const b = Store.binder(Store.set.target); if (just && b) View.binder(b.id); else View.shelf();
+}
+$('exit').onclick = closeScan;
+$('nav').onclick = (ev) => { const go = ev.target.closest('[data-go]')?.dataset.go; if (!go) return; $('toast').hidden = true; if (go === 'scan') { const o = View.open; if (o && Store.set.target !== '-') Store.set.target = o; openScan(); } else View[go](); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) running = false; else if (scanning && ready && $('sheet').hidden && $('search').hidden && $('over').hidden) camera().then((ok) => { if (ok || photo) resume(); }); });
 
 (async () => {
-  tally(); fresh();
-  $('find').addEventListener('click', () => { if (photo) live(); });
-  const cam = camera();
-  try { await Recog.init((t) => say('Scanner lädt', t + ' …')); } catch (e) { return say('Scanner konnte nicht laden', 'Prüf die Verbindung und lade die Seite neu.', true); }
-  ready = true; $('shoot').disabled = false;
-  if (await cam || photo) resume(); else say('Kein Zugriff auf die Kamera', 'Erlaube die Kamera und lade die Seite neu, oder nimm unten rechts ein Foto.', true);
+  try { await Store.load(); } catch { document.body.innerHTML = '<p style="padding:80px 24px">Dein Browser erlaubt hier keinen Speicher. Öffne die Seite außerhalb des privaten Modus.</p>'; return; }
+  Store.onError(() => toast('<p><b>Nicht gespeichert.</b> Der Speicher ist voll oder gesperrt.</p>'));
+  fresh = ((f) => () => { if (typeof Recog !== 'undefined') f(); })(fresh);
+  View.shelf(); View.refresh();
 })();
