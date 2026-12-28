@@ -1,6 +1,0 @@
-<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Bilder</title><body style="margin:0"><div id="g" style="display:grid;grid-template-columns:repeat(10,126px);gap:4px"></div><script>
-(async()=>{const db=await(await fetch('data/cards.json')).json(),q=decodeURIComponent(location.hash.slice(1)).split(','),all=[];
-for(const s of db.sets)if(s[3]=='w')for(const [no,c] of Object.entries(db.cards['w'+s[0]]))if(q.some(x=>x[0]=='='?s[0]==x.slice(1):(c[0]+' '+(c[4]||'')).toLowerCase().includes(x)))all.push([s,no]);
-const got=await Promise.all(all.map(async([s,no])=>{for(const l of ['de','en']){const im=new Image();im.src='https://assets.tcgdex.net/'+l+'/'+s[7]+'/'+s[0]+'/'+no+'/low.webp';if(await im.decode().then(()=>1,()=>0))return['w'+s[0]+'-'+no,im]}return['w'+s[0]+'-'+no]}));
-const ok=got.filter(x=>x[1]).slice(0,50);for(const [k,im] of ok){im.style='width:126px;height:176px';g.append(im)}
-const d=document.createElement('p');d.textContent='FERTIG '+ok.map(x=>x[0]).join(',')+' OHNE '+got.filter(x=>!x[1]).map(x=>x[0]).join(',');d.style='position:absolute;top:900px;margin:0;font-size:9px';document.body.append(d)})()</script>

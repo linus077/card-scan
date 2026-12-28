@@ -7,12 +7,13 @@ const Recog = (() => {
   const NUM_OLD = [[.72, .938, .22, .036], [.76, .93, .2, .04], [.7, .925, .25, .03], [.78, .92, .18, .045]]; // ältere Karten: Nummer unten rechts
   const HP = [[.72, .035, .17, .05], [.6, .055, .25, .055]];
   const NAME = [[.18, .035, .5, .05], [.12, .03, .6, .09], [.2, .03, .42, .06]];
+  const ENERGY = [.03, .08, .56, .06]; // Energiekarten: Name etwas tiefer
   const PROMO = [[.05, .935, .3, .04], [.05, .925, .3, .035]];
   let worker, db, byTotal, names, promos, lettered;
 
   async function init(onStep) {
     onStep?.('Kartenverzeichnis laden');
-    db = await (await fetch('data/cards.json')).json();
+    db = await (await fetch('data/cards.json?9')).json();
     byTotal = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       if (!Object.keys(db.cards[kind + id]).length) continue;
@@ -22,10 +23,13 @@ const Recog = (() => {
     names = new Map(); promos = {}; lettered = {};
     for (const [id, code, total, kind, name, , web, serie] of db.sets) {
       const set = { id, code, total, kind, name, web, serie }, list = db.cards[kind + id];
-      if (/^(MEP|SVP|S-P|SV-P|M-P)$/.test(code)) promos[code] = set;
+      if (/^(MEP|SVP|MEE|SVE|S-P|SV-P|M-P)$/.test(code)) promos[code] = set;
       if (kind === 'w') for (const [no, card] of Object.entries(list)) if (/^(TG|GG|RC|SV)\d+$/.test(no)) (lettered[no.replace(/([A-Z])0+/, '$1')] ??= []).push({ key: 'w' + id + '-' + no, set, no, card });
       if (kind === 'w') for (const [no, card] of Object.entries(list)) for (const t of new Set([card[0], card[4]])) {
         const n = short(t); if (n.length < 4) continue;
+        const basic = /^(MEE|SVE)$/.test(code) || /^Basis-.*Energie$/.test(card[0]); // das Symbol im Namen ist nicht lesbar: "Basis-…-Energie"
+        if (basic && t === card[0]) { if (!names.has('basisenergie')) names.set('basisenergie', []); names.get('basisenergie').push({ key: kind + id + '-' + no, set, no, card }); continue; }
+        if (basic) continue;
         if (!names.has(n)) names.set(n, []); names.get(n).push({ key: kind + id + '-' + no, set, no, card });
       }
     }
@@ -85,6 +89,20 @@ const Recog = (() => {
   const letters = (t) => String(t ?? '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
   const short = (t) => letters(String(t ?? '').replace(/[\s-]+(ex|gx|v|vmax|vstar|v-union|lv\.?\s?x|break)$/i, ''));
   // Welcher Kartenname steckt im gelesenen Text? Kleine Lesefehler sind erlaubt.
+  // Energiekarten: Art an der Farbe der Fläche erkennen (Farbton in Grad)
+  const HUES = { Pflanz: 130, Grass: 130, Feuer: 8, Fire: 8, Wasser: 205, Water: 205, Elektro: 50, Lightning: 50, Psych: 288, Kampf: 26, Fighting: 26 };
+  function tint(card) {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 40; const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(card, .14 * card.width, .2 * card.height, .72 * card.width, .62 * card.height, 0, 0, 40, 40);
+    const d = g.getImageData(0, 0, 40, 40).data; let x = 0, y = 0, sat = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) { const [r, v, b] = [d[i], d[i + 1], d[i + 2]], hi = Math.max(r, v, b), lo = Math.min(r, v, b), w = hi - lo; if (hi < 60) continue; n++; sat += w / hi; if (!w) continue; const h = (hi === r ? ((v - b) / w + 6) % 6 : hi === v ? (b - r) / w + 2 : (r - v) / w + 4) * Math.PI / 3; x += Math.cos(h) * w; y += Math.sin(h) * w; }
+    return { hue: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, sat: n ? sat / n : 0, dark: n / 1600 };
+  }
+  function suits(e, t) { // 1 = Farbe passt, 0 = unklar, -1 = passt nicht
+    if (!t) return 0; const k = Object.keys(HUES).find((n) => e.card.some((x) => typeof x === 'string' && x.includes(n)));
+    if (!k) return t.sat < .3 || t.dark < .5 ? 1 : t.sat > .5 ? -1 : 0; // Finsternis und Metall: wenig Farbe
+    const off = Math.abs((t.hue - HUES[k] + 540) % 360 - 180); return t.sat < .2 ? -1 : off < 22 ? 1 : off < 45 ? 0 : -1;
+  }
   const known = new Map();
   function nameIn(text) {
     const t = letters(text).replace(/(evolves|evolve|volves)f?r?o?m?.*$|(entwickelt|entsteht|ntsteht)(sich)?aus.*$/, ''); if (t.length < 4 || t.length > 34) return null;
@@ -124,8 +142,9 @@ const Recog = (() => {
       if (found.has(e.key)) { found.get(e.key).votes = Math.max(found.get(e.key).votes, v); return; }
       const code = Math.max(0, ...codes.map((t) => codeScore(t, e.set.code))), kp = e.card[3];
       const life = hp.length && kp ? (hp.filter((h) => h === kp).length * 3 >= hp.length ? 1 : hp.some((h) => String(h).endsWith(kp) || String(kp).endsWith(h)) ? 0 : -1) : 0;
-      const same = name && e.set.kind === 'w' ? ([e.card[0], e.card[4]].some((t) => short(t) === name) ? 1 : weight >= 6 ? -1 : 0) : 0;
-      found.set(e.key, { ...e, votes: v, code, life, same });
+      const same = name && e.set.kind === 'w' ? (names.get(name).some((x) => x.key === e.key) ? 1 : weight >= 6 ? -1 : 0) : 0;
+      if (name === 'basisenergie' && suits(e, log.tint) < 0) return;
+      found.set(e.key, { ...e, votes: v, code, life: name === 'basisenergie' ? Math.max(0, suits(e, log.tint)) : life, same });
     };
     for (const [n, v] of Object.entries(votes)) {
       const [a, b] = n.split('/');
@@ -136,10 +155,13 @@ const Recog = (() => {
     }
     // Promokarten: Kürzel und Nummer ohne Gesamtzahl
     for (const t of log.promo ??= []) {
-      const west = t.match(/(MEP|SVP)[A-Z]{0,3}(\d{3})/), asia = t.match(/(\d{3})[\/1I]?(SV|S|M)-?P/), hit = west ? [west[1], west[2]] : asia ? [asia[2] + '-P', asia[1]] : null;
+      const west = name !== 'basisenergie' && t.match(/(MEP|SVP|MEE|SVE)[A-Z0]{0,3}?(\d{3})(?!\d)/), asia = t.match(/(\d{3})[\/1I]?(SV|S|M)-?P/), hit = west ? [west[1], west[2]] : asia ? [asia[2] + '-P', asia[1]] : null;
       const set = hit && promos[hit[0]], card = set && db.cards[set.kind + set.id][hit[1]];
       if (card) { const key = set.kind + set.id + '-' + hit[1]; add({ key, set, no: hit[1], card }, (found.get(key)?.votes ?? 0) + 1); }
     }
+    // Energiekarten: "MEE 013", das Kürzel wird oft leicht verlesen
+    if (name === 'basisenergie') { const n = {}; for (const t of log.promo) { const m = t.replace(/O(?=\d\d)/g, '0').match(/([MNWHSV5]{1,2}[EFV][EFB]?)[A-Z]{0,4}?(0[0-2]\d)(?!\d)/); if (m) for (const c of /^(S|5|V)/.test(m[1]) ? ['SVE'] : ['MEE']) n[c + m[2]] = (n[c + m[2]] ?? 0) + 1; }
+      for (const [k, v] of Object.entries(n)) { const set = promos[k.slice(0, 3)], no = k.slice(3), card = set && db.cards['w' + set.id][no]; if (card) add({ key: 'w' + set.id + '-' + no, set, no, card }, v); } }
     // Nummern mit Buchstaben, z. B. TG05/TG30 oder GG12/GG70
     const marks = {}; for (const t of log.promo) for (const n of letterNo(t)) marks[n] = (marks[n] ?? 0) + 1;
     for (const [n, v] of Object.entries(marks)) for (const e of lettered[n] ?? []) add(e, v);
@@ -195,7 +217,7 @@ const Recog = (() => {
   async function scan(src, frame, { log, turn = 0, all = false } = {}) {
     const w = Math.min(945, Math.max(630, Math.round(frame[1][0] - frame[0][0])));
     const found = Edges.find(src, 5, turn % 2 === 1).map((e) => e.q), tries = [...found.slice(0, 2), frame, ...found.slice(2)];
-    const quads = () => [...tries, ...Edges.find(src, 5, turn % 2 === 0).map((e) => e.q)]; // für den Bildvergleich
+    const extra = [], quads = () => [...extra, ...tries, ...Edges.find(src, 5, turn % 2 === 0).map((e) => e.q)]; // für den Bildvergleich
     const pick = all ? tries : turn % 2 ? [tries[0], tries[3] ?? frame, tries[4] ?? frame] : tries.slice(0, 3);
     const real = (t) => [...numbers(t).keys()].some((n) => { const [a, b] = n.split('/'); return byTotal[+b] && +a <= +b * 1.9 + 5; });
     let first;
@@ -215,13 +237,19 @@ const Recog = (() => {
         const r = await read(card, { quick: !all, log });
         if (r.sure) return { ...r, card, quads, w };
       }
-      const name = await ocr(crop(card, NAME[(turn + i) % 3], 2, 2, { local: turn % 4 === 3 }), ALPHA), hit = nameIn(name); if (hit) log.names.push(name);
+      const name = await ocr(crop(card, NAME[(turn + i) % 3], 2, 2, { local: turn % 4 === 3 }), ALPHA); let hit = nameIn(name); if (hit) log.names.push(name);
+      if (!hit && side < 0) { const t = await ocr(crop(card, ENERGY, 2, 2), ALPHA); if ((hit = nameIn(t))?.name === 'basisenergie') log.names.push(t); else hit = null; }
+      if (hit?.name === 'basisenergie') { // Nummer steht dicht neben dem Kürzel, mehrfach lesen
+        log.tint = tint(card);
+        for (const area of PROMO) for (const local of [false, true]) for (const invert of [false, true]) log.promo.push(await ocr(crop(card, area, 4, 4, { local, invert }), MARK));
+        return { ...match(log), log, card, quads, w };
+      }
       if (side === 0) return { ...match(log), log, card, quads, w };
       if (side < 0) {
         const g = await ocr(crop(card, NUM[(turn + i) % 2 * 2], 3, 3), GALLERY);
         if (letterNo(g).length) { log.promo.push(g); side = 2; }
         const t = await ocr(crop(card, PROMO[(turn + i) % 2], 4, 4, { local: turn % 2 === 0 }), MARK);
-        if (/(MEP|SVP)[A-Z]{0,3}\d{3}|\d{3}[\/1I]?(SV|S|M)-?P/.test(t) || letterNo(t).length || hit && /\d{3}/.test(t)) { log.promo.push(t); side = 2; }
+        if (/(MEP|SVP|MEE|SVE)[A-Z0]{0,3}?\d{3}|\d{3}[\/1I]?(SV|S|M)-?P/.test(t) || letterNo(t).length || hit && /\d{3}/.test(t)) { log.promo.push(t); side = 2; }
       }
       if (side < 0 && !hit) continue;
       log.nums.push(...got);
@@ -231,6 +259,19 @@ const Recog = (() => {
       const old = side === 1 || side < 0 && turn % 2 === 0;
       const full = await read(card, { quick: !all, log, old });
       if (full.list.length) return { ...full, card, quads, w };
+    }
+    // Nichts gefunden: Der obere Rand war falsch (z. B. Hüllennaht). Den Namen in anderen Höhen suchen.
+    const [a, b] = tries[0], wide = Math.hypot(b[0] - a[0], b[1] - a[1]), tall = wide * 88 / 63, [, , c, d] = tries[0];
+    const slid = (y) => { const at = (p, r, v) => [p[0] + (r[0] - p[0]) * (v - p[1]) / (r[1] - p[1] || 1), v], dy = b[1] - a[1]; return [at(a, d, y), at(b, c, y + dy), at(b, c, y + dy + tall), at(a, d, y + tall)]; };
+    if (!match(log).name) for (let k = 0; k < (all ? 10 : 3); k++) {
+      const y = src.height * (.02 + .024 * ((turn * 3 + k) % 10)); if (y + tall > src.height * 1.03) continue;
+      const q = slid(y), card = Edges.flat(src, q, w), t = await ocr(crop(card, NAME[0], 2, 2, { local: true }), ALPHA), hit = nameIn(t);
+      if (!hit || hit.value < 6) continue;
+      log.names.push(t); extra.push(...[-.024, -.012, 0, .012, .024].map((o) => slid(y + o * src.height)));
+      const near = extra.slice(-5); let r = match(log);
+      for (const n of near) { if (r.sure) break; const f = Edges.flat(src, n, w); log.promo.push(await ocr(crop(f, PROMO[0], 4, 4, { local: true }), MARK), await ocr(crop(f, PROMO[0], 4, 4, { invert: true }), MARK)); log.nums.push(await ocr(crop(f, NUM[0], 3, 3, { local: true }), DIGITS)); r = match(log); }
+      if (!log.hp.length) for (const n of near.slice(1, 4)) for (const h of (await ocr(crop(Edges.flat(src, n, w), HP[0], 2, 2), DIGITS)).match(/[1-9]\d?0/g) ?? []) if (+h >= 30) log.hp.push(+h);
+      return { ...match(log), log, card, quads, w };
     }
     return { ...match(log), log, card: first, quads, w };
   }

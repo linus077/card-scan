@@ -66,18 +66,21 @@ async function step(final) {
         const [x, y] = list, gap = x?.s - Math.max(0, y?.s ?? 0), clear = x?.s >= .55 && gap >= .1 || x?.s >= .46 && gap >= .2;
     const cut = (e) => Edges.flat(view.c, quads[e.view], r.w), blind = r.pool.filter((e) => list.find((l) => l.key === e.key)?.s == null);
     const stop = (out, img) => { shot = img ?? card; running = false; navigator.vibrate?.(30); return result({ ...r, ...out }); };
-    if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
-    if (x?.s >= .4 && (x.life >= 0 || x.s >= .55)) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 3) }, cut(x)); }
+    // Dasselbe Bild gibt es auch als Promo ohne Datenbankbild: ohne gelesene Nummer nachfragen
+    const twins = clear && !x.votes ? blind.filter((e) => e.set.serie === x.set.serie && e.same > 0 && (e.card[3] === x.card[3])) : [];
+    if (twins.length) { if (final || frames >= 3) return stop({ list: [x, ...twins].slice(0, 6) }, cut(x)); }
+    else if (clear) return stop({ sure: true, list: list.slice(0, 3) }, cut(x));
+    else if (x?.s >= .4 && (x.life >= 0 || x.s >= .55)) { if (final || frames >= 3) return stop({ list: [...list.filter((e) => e.s >= .3).slice(0, blind.length ? 1 : 3), ...blind].slice(0, 6) }, cut(x)); }
     // Passt kein Bild, bleiben beim Namen nur Karten ohne Datenbankbild. Ohne Namen sind die Vorschläge dann falsch.
     else {
       const left = r.name || blind.length === list.length ? blind : [];
-      if (left.length && (final || frames >= (r.name ? 4 : 6))) return stop({ list: left.slice(0, 3) });
+      if (left.length && (final || frames >= (r.name ? 4 : 6))) return stop({ list: left.slice(0, 6) });
       if (final && r.name) return stop({ list: list.slice(0, 3) });
     }
     if (!final) say('Karte in den Rahmen halten', 'Löst von selbst aus, sobald sie lesbar ist.');
   }
-  if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, gerade halten, Spiegelung vermeiden. Oder suche die Karte.', true); }
-  if (frames >= 9 || !r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Etwas näher ran und Spiegelungen vermeiden. Die Nummer unten muss scharf sein.', true); }
+  if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, Spiegelung vermeiden oder die Karte suchen.', true); }
+  if (frames >= 9 || !r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Näher ran, bis die Nummer unten scharf ist. Spiegelung vermeiden.', true); }
 }
 async function loop() { while (running) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
 function resume() {
@@ -244,6 +247,14 @@ function closeScan() {
 $('exit').onclick = closeScan;
 $('nav').onclick = (ev) => { const go = ev.target.closest('[data-go]')?.dataset.go; if (!go) return; $('toast').hidden = true; if (go === 'scan') { const o = View.open; if (o && Store.set.target !== '-') Store.set.target = o; openScan(); } else View[go](); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) running = false; else if (scanning && ready && $('sheet').hidden && $('search').hidden && $('over').hidden) camera().then((ok) => { if (ok || photo) resume(); }); });
+
+// Sichtbare Höhe und der Streifen, den iOS am unteren Rand manchmal auslässt
+function measure() {
+  const alone = navigator.standalone || matchMedia('(display-mode: standalone)').matches, gap = alone && innerHeight > innerWidth ? screen.height - innerHeight : 0;
+  document.documentElement.style.setProperty('--h', innerHeight + 'px');
+  document.documentElement.style.setProperty('--gap', (gap > 0 && gap < 110 ? gap : 0) + 'px');
+}
+addEventListener('resize', measure); addEventListener('pageshow', () => { measure(); setTimeout(measure, 400); }); measure();
 
 (async () => {
   try { await Store.load(); } catch { document.body.innerHTML = '<p style="padding:80px 24px">Dein Browser erlaubt hier keinen Speicher. Öffne die Seite außerhalb des privaten Modus.</p>'; return; }

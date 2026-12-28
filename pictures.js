@@ -37,7 +37,7 @@ const Pictures = (() => {
 
   // Mögliche Karten nach Ähnlichkeit mit dem Foto ordnen. views: dasselbe Foto, verschieden zugeschnitten
   async function rank(entries, views) {
-    table ??= await (await fetch('data/alt.json?7')).json();
+    table ??= await (await fetch('data/alt.json?9')).json();
     const mine = views.map((v) => shifts(v)), seen = {};
     const get = (url) => (seen[url] ??= Promise.race([load(url), new Promise((r) => setTimeout(() => r(null), 4000))]));
     return (await Promise.all(entries.map(async (e) => {
@@ -70,7 +70,7 @@ const Pictures = (() => {
     const n = hits.findIndex(Boolean); if (n >= 0) return { url: hits[n].url, cap: cap(same[n].l) };
     if (kind === 'w' && !photo) return null; // ohne Foto lässt sich die Zuordnung nicht prüfen
     // 2. dieselbe Zeichnung in einem anderen Set
-    table ??= await (await fetch('data/alt.json?7')).json();
+    table ??= await (await fetch('data/alt.json?9')).json();
     // "+" = asiatisches Set, "?" = nur dieselben Werte, dann entscheidet der Bildvergleich
     const list = await Promise.all((table[e.key] ?? []).map(async (p) => {
       const mark = /^[+?]/.test(p) ? p[0] : '', file = mark ? p.slice(1) : p;
