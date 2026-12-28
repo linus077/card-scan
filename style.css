@@ -21,7 +21,7 @@ header { position: absolute; left: 14px; right: 14px; top: calc(env(safe-area-in
 .dark[aria-pressed=true] { background: #fff; color: var(--night); }
 .pick { position: relative; flex: 1; max-width: 240px; height: 48px; border-radius: 24px; background: rgba(6, 26, 34, .72); display: flex; flex-direction: column; justify-content: center; padding: 0 42px 0 18px; margin-right: auto; margin-left: auto; }
 .pick span { font-size: 12px; line-height: 15px; }
-.pick select { appearance: none; -webkit-appearance: none; border: 0; background: none; padding: 0; font-weight: 600; font-size: 16px; line-height: 20px; color: #fff; text-overflow: ellipsis; width: 100%; outline: none; }
+.pick select { appearance: none; -webkit-appearance: none; border: 0; background: none; padding: 0; font-weight: 600; font-size: 16px; line-height: 20px; color: inherit; text-overflow: ellipsis; width: 100%; outline: none; }
 .pick select::before { content: ''; }
 .pick:focus-within { outline: 3px solid var(--ice); }
 .pick svg { position: absolute; right: 15px; top: 15px; pointer-events: none; }
@@ -181,3 +181,22 @@ label.btn:focus-within { outline: 3px solid var(--ice); }
 @media (display-mode: standalone) { html, body { height: 100vh; } }
 .screen, #scan, #stage, .over { bottom: calc(var(--gap, 0px) * -1); }
 .bar { bottom: calc(var(--gap, 0px) * -1); }
+
+/* Karte fertig gescannt */
+#done { position: absolute; z-index: 5; pointer-events: none; }
+#done .fly { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 3px #9df2b4, 0 14px 34px rgba(0, 0, 0, .45); animation: fly 1.2s both; }
+#done .fly:empty { display: none; }
+#done canvas { width: 100%; height: 100%; display: block; }
+#done svg { position: absolute; left: 50%; top: 50%; width: 104px; height: 104px; margin: -52px; animation: pop 1.2s both; }
+#done circle { fill: #9df2b4; }
+#done path { fill: none; stroke: #062029; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 64; animation: tick .28s .1s both ease-out; }
+.pick.got { animation: got .45s .88s ease-out; }
+@keyframes tick { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }
+@keyframes pop { 0% { transform: scale(.4); opacity: 0; } 14% { transform: scale(1.1); opacity: 1; } 22%, 50% { transform: scale(1); opacity: 1; } 64%, 100% { transform: scale(.8); opacity: 0; } }
+@keyframes fly { 0% { transform: scale(1); } 12% { transform: scale(1.03); } 22%, 50% { transform: scale(1); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .8, .5); } 78%, 100% { transform: translate(var(--dx), var(--dy)) scale(.1); opacity: 0; } }
+@keyframes got { 40% { transform: scale(1.06); background: #9df2b4; color: #062029; } }
+@media (prefers-reduced-motion: reduce) { #done .fly, #done svg { animation: calm 1.2s both; } #done path, .pick.got { animation: none; } }
+@keyframes calm { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Hinweis nicht hinter der Meldung zeigen */
+#scan:has(~ #toast:not([hidden])) #help { visibility: hidden; }

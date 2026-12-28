@@ -82,7 +82,8 @@ async function step(final) {
   if (final) { shot = card; return say('Nummer nicht lesbar', 'Näher ran, Spiegelung vermeiden oder die Karte suchen.', true); }
   if (frames >= 9 || !r.list.length && ++empty >= 4) { fresh(); say('Noch nichts erkannt', 'Näher ran, bis die Nummer unten scharf ist. Spiegelung vermeiden.', true); }
 }
-async function loop() { while (running) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
+let round = 0;
+async function loop() { const mine = ++round; while (running && mine === round) { if (!busy) await step(false); await new Promise((r) => setTimeout(r, 120)); } }
 function resume() {
   turn++;
   for (const id of ['sheet', 'search']) $(id).hidden = true;
@@ -151,7 +152,19 @@ function added(c, wait) {
   wait?.then(() => { if (!$('toast').hidden && $('toast').textContent.includes(title(c.e)) && Store.card(c.id)) toast(paint(), acts, 9000); });
 }
 // Weiter scannen, aber dieselbe Karte nicht sofort noch einmal lesen
-function next() { resume(); hold = Date.now(); if (running) say('Nächste Karte in den Rahmen halten', ''); }
+function next() { hold = Date.now(); resume(); if (running) say('Fertig, nächste Karte', ''); }
+// Fertig: Haken auf der Karte, dann fliegt sie nach oben in den gewählten Binder
+let doneTimer;
+function celebrate(photo) {
+  const d = $('done'), fly = d.firstElementChild, f = $('frame').getBoundingClientRect(), p = document.querySelector('.pick').getBoundingClientRect();
+  clearTimeout(doneTimer); d.hidden = true; fly.textContent = '';
+  if (photo) { const c = document.createElement('canvas'); c.width = 380; c.height = Math.round(380 * 88 / 63); c.getContext('2d').drawImage(photo, 0, 0, c.width, c.height); fly.append(c); }
+  Object.assign(d.style, { left: f.left + 'px', top: f.top + 'px', width: f.width + 'px', height: f.height + 'px' });
+  d.style.setProperty('--dx', p.left + p.width / 2 - f.left - f.width / 2 + 'px'); d.style.setProperty('--dy', p.top + p.height / 2 - f.top - f.height / 2 + 'px');
+  void d.offsetWidth; d.hidden = false; $('frame').classList.add('good');
+  const pill = document.querySelector('.pick'); pill.classList.remove('got'); void pill.offsetWidth; pill.classList.add('got');
+  doneTimer = setTimeout(() => { d.hidden = true; fly.textContent = ''; $('frame').classList.remove('good'); pill.classList.remove('got'); }, 1250);
+}
 function quick(e, r) {
   if (just?.key === e.key) {
     if (just.moved) toast(`<p><b>${esc(title(e))}</b><span>Ist schon eingesteckt.</span></p>`, [['Noch eine einstecken', () => { just = null; quick(e, r); }]], 6000);
@@ -159,8 +172,7 @@ function quick(e, r) {
   }
   just = { key: e.key, moved: false }; const n = Store.data.cards.length;
   const wait = insert(e, { binder: Store.set.target, lang: Store.set.lang[e.set.kind], photo: shot });
-  added(Store.data.cards[n], wait); note(e, 'sofort', r); say('Eingesteckt', 'Halte die nächste Karte in den Rahmen.'); $('frame').classList.add('good');
-  setTimeout(() => $('frame').classList.remove('good'), 900); next();
+  added(Store.data.cards[n], wait); note(e, 'sofort', r); next(); celebrate(shot);
 }
 
 // ---------- Ergebnis ----------
@@ -210,7 +222,7 @@ async function card(e, how, r, head) {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.lang) { lang = set.lang[k] = b.dataset.lang; Store.save(); again(); }
     else if (b.dataset.v) { variant = b.dataset.v; again(); }
-    else if ('put' in b.dataset) { const n = Store.data.cards.length, wait = insert(e, { binder: into, lang, variant, photo: mine, pic }); just = { key: e.key, moved: false }; added(Store.data.cards[n], wait); note(e, how, r); next(); }
+    else if ('put' in b.dataset) { const n = Store.data.cards.length, wait = insert(e, { binder: into, lang, variant, photo: mine, pic }); just = { key: e.key, moved: false }; added(Store.data.cards[n], wait); note(e, how, r); next(); celebrate(mine); }
     else if ('wrong' in b.dataset) { const rest = r?.list.filter((x) => x.key !== e.key) ?? []; if (how === 'sofort' && rest.length) choose({ ...r, list: rest, missed: e.key }); else { pending = r; openSearch(); } }
     else if ('back' in b.dataset) { if (how === 'sofort') note(e, how, r); just = { key: e.key, moved: false }; next(); }
   };
@@ -228,7 +240,7 @@ $('search').querySelector('[data-close]').onclick = resume;
 
 // ---------- Scanner öffnen und schließen ----------
 async function openScan() {
-  scanning = true; View.show('scan'); targets(); just = null; if (photo) live();
+  scanning = true; View.show('scan'); targets(); just = null; hold = 0; if (photo) live();
   const cam = camera();
   if (!ready) {
     say('Scanner lädt', 'Beim ersten Mal dauert es etwas.');
@@ -240,7 +252,7 @@ async function openScan() {
 }
 let sleep;
 function closeScan() {
-  scanning = running = false; turn++; for (const id of ['sheet', 'search', 'toast']) $(id).hidden = true;
+  scanning = running = false; turn++; $('done').hidden = true; for (const id of ['sheet', 'search', 'toast']) $(id).hidden = true;
   if (track) { track.enabled = false; clearTimeout(sleep); sleep = setTimeout(() => { if (!scanning) { track.stop(); track = null; } }, 60000); }
   const b = Store.binder(Store.set.target); if (just && b) View.binder(b.id); else View.shelf();
 }

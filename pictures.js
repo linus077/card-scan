@@ -54,11 +54,16 @@ const Pictures = (() => {
     }))).sort((a, b) => (b.s ?? -1) - (a.s ?? -1));
   }
   // Hat sich die Karte vor der Kamera geändert? Großzügig bei kleinen Bewegungen
+  // Verglichen wird nur das Innere, der Kartenrand sieht bei allen Karten gleich aus
   let last = null;
+  function inner(view) {
+    const c = document.createElement('canvas'); c.width = 126; c.height = 176;
+    c.getContext('2d').drawImage(view, .2 * view.width, .14 * view.height, .6 * view.width, .6 * view.height, 0, 0, 126, 176); return c;
+  }
+  const steady = (a, b) => { const t = thumb(b); return Math.max(...[-.12, -.06, 0, .06, .12].flatMap((dx) => [-.1, -.05, 0, .05, .1].map((dy) => dot(thumb(a, dx, dy), t)))); };
   function changed(view) {
-    const now = thumb(view), old = last;
-    last = { mid: now, all: [-.12, -.06, 0, .06, .12].flatMap((dx) => [-.08, -.04, 0, .04, .08].map((dy) => thumb(view, dx, dy))) };
-    return !!old && Math.max(...old.all.map((a) => dot(a, now))) < .3;
+    const now = inner(view), old = last; last = now;
+    return !!old && steady(old, now) < .3;
   }
 
   async function find(e, photo) {
@@ -86,5 +91,5 @@ const Pictures = (() => {
     return e.card[3] || safe.length === 1 ? safe[0] ?? null : null;
   }
   const LIMIT = .4;
-  return { find, similar, load, rank, changed };
+  return { find, similar, load, rank, changed, inner, steady };
 })();
